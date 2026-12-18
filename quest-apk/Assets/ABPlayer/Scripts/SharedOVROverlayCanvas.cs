@@ -482,16 +482,23 @@ namespace ABPlayer
 #endif
                     if (multisampledCapture)
                     {
-                        var prevActive = RenderTexture.active;
-                        try
+                        if (multisampledCapture.bindTextureMS)
                         {
-                            Graphics.Blit(multisampledCapture, texture);
+                            multisampledCapture.ResolveAntiAliasedSurface(texture);
                         }
-                        finally
+                        else
                         {
-                            RenderTexture.active = prevActive;
+                            var prevActive = RenderTexture.active;
+                            try
+                            {
+                                Graphics.Blit(multisampledCapture, texture);
+                            }
+                            finally
+                            {
+                                RenderTexture.active = prevActive;
+                            }
+                            multisampledCapture.DiscardContents(true, true);
                         }
-                        multisampledCapture.DiscardContents(true, true);
                     }
                     changes.Consume();
                     lastRenderFrame = Time.frameCount;
@@ -746,6 +753,23 @@ namespace ABPlayer
             return child;
         }
 
+        public static RenderTextureDescriptor CreateCaptureDescriptor(int width, int height, int samples,
+            bool androidPlayer, OVRManager.SystemHeadsetType headset)
+        {
+            var descriptor = new RenderTextureDescriptor(width, height, RenderTextureFormat.ARGB32, 24)
+                { sRGB = true, msaaSamples = samples };
+            if (!androidPlayer) return descriptor;
+
+            // Quest 2 (Adreno 650) loses TMP glyphs with memoryless MSAA and Blit.
+            // Keep the multisampled surface until the explicit resolve on this headset only.
+            if (headset == OVRManager.SystemHeadsetType.Oculus_Quest_2)
+                descriptor.bindMS = true;
+            else
+                // Keep in-tile resolve on other headsets. The 3072 x 2304 panel alone has 54 MiB of 2x color samples.
+                descriptor.memoryless = RenderTextureMemoryless.Depth | RenderTextureMemoryless.MSAA;
+            return descriptor;
+        }
+
         private bool EnsureResources()
         {
             int max = Mathf.Max(2, SystemInfo.maxTextureSize);
@@ -764,18 +788,15 @@ namespace ABPlayer
             requestedSamples = requested;
             helpers = new GameObject(name + " compositor resources") { hideFlags = HideFlags.DontSave };
             helpers.transform.SetParent(transform, false);
-            var descriptor = new RenderTextureDescriptor(width, height, RenderTextureFormat.ARGB32, 24)
-                { sRGB = true, msaaSamples = requested };
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Keep both depth/stencil and MSAA attachments memoryless in Adreno GMEM so capture.Render()
-            // resolves in-tile instead of flushing 56MB raw MSAA samples to DRAM via bindMS=true.
-            descriptor.memoryless = RenderTextureMemoryless.Depth | RenderTextureMemoryless.MSAA;
+            var descriptor = CreateCaptureDescriptor(width, height, requested, true, OVRManager.systemHeadsetType);
+#else
+            var descriptor = CreateCaptureDescriptor(width, height, requested, false, OVRManager.SystemHeadsetType.None);
 #endif
             int samples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor);
             if (samples > 1)
             {
                 descriptor.msaaSamples = samples;
-                descriptor.bindMS = false;
                 multisampledCapture = new RenderTexture(descriptor)
                 {
                     name = name + " UI multisample",

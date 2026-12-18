@@ -215,6 +215,23 @@ namespace ABPlayer.Editor
                     EnvironmentScreenHole.ComputeOpaqueInterior(.56f, .24f, 0) != Vector2.zero ||
                     EnvironmentScreenHole.ComputeOpaqueInterior(0, 0, 0) != Vector2.zero)
                     throw new Exception("Screen depth must stay inside the fully opaque region");
+                void CheckCapture(bool android, OVRManager.SystemHeadsetType model, bool explicitResolve,
+                    RenderTextureMemoryless memoryless)
+                {
+                    foreach (int samples in new[] { 2, 4 })
+                    {
+                        var desc = SharedOVROverlayCanvas.CreateCaptureDescriptor(3072, 2304, samples, android, model);
+                        if (desc.bindMS != explicitResolve || desc.memoryless != memoryless || desc.msaaSamples != samples)
+                            throw new Exception($"UI capture mismatch for {model}, android={android}, samples={samples}");
+                    }
+                }
+                const RenderTextureMemoryless tiled = RenderTextureMemoryless.Depth | RenderTextureMemoryless.MSAA;
+                CheckCapture(true, OVRManager.SystemHeadsetType.Oculus_Quest_2, true, RenderTextureMemoryless.None);
+                CheckCapture(true, OVRManager.SystemHeadsetType.Meta_Quest_Pro, false, tiled);
+                CheckCapture(true, OVRManager.SystemHeadsetType.Meta_Quest_3, false, tiled);
+                CheckCapture(true, OVRManager.SystemHeadsetType.Meta_Quest_3S, false, tiled);
+                CheckCapture(true, OVRManager.SystemHeadsetType.None, false, tiled);
+                CheckCapture(false, OVRManager.SystemHeadsetType.Oculus_Quest_2, false, RenderTextureMemoryless.None);
                 if (!SharedOVROverlayCanvas.ShouldAllowDirtyRedraw(false, 3072 * 2304, false, 1, 0, 10, 10, true) ||
                     !SharedOVROverlayCanvas.ShouldAllowDirtyRedraw(true, 3072 * 2304, false, 1, 0, 10, int.MinValue, false) ||
                     !SharedOVROverlayCanvas.ShouldAllowDirtyRedraw(true, 3072 * 2304, false, 1, 0, 11, 10, false) ||
