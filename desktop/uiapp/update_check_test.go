@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"ab-player-desktop/internal/adb"
 	"ab-player-desktop/internal/apk"
 	"ab-player-desktop/internal/config"
 )
@@ -246,6 +247,63 @@ func TestAPKManualCheckShowsConnectingSpinnerAndResultFeedback(t *testing.T) {
 	a.mu.Unlock()
 	if kind != "warn" || !strings.Contains(notice, "检查更新失败") {
 		t.Fatalf("expected failure toast on manual error check, got kind=%q notice=%q", kind, notice)
+	}
+}
+
+func TestPicoUpdateNoticeAndManualDownload(t *testing.T) {
+	a := newPairingTestApp(t)
+	a.tab = TabSync
+	dev := swanDevice()
+	dev.Installed, dev.AppCode = true, 30
+	a.devices = []adb.Device{dev}
+	manifest, _ := json.Marshal(map[string]apk.ReleaseAsset{
+		"apk":  {Name: "ABPlayer-Release.apk", Version: "quest-only", VersionCode: 99, SHA256: strings.Repeat("a", 64)},
+		"pico": {Name: "ABPlayer-PICO.apk", Version: "1.2.5+31", VersionCode: 31, SHA256: strings.Repeat("b", 64)},
+	})
+	var hits atomic.Int32
+	a.apkUpdater.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		if !strings.HasSuffix(req.URL.Path, "/releases/latest/download/latest.json") {
+			t.Errorf("unexpected download: %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(manifest))}, nil
+	})}
+	var opened string
+	a.openURL = func(u string) error { opened = u; return nil }
+	a.CheckAPKReleaseManual()
+	waitReleaseIdle(t, a)
+	a.saves.Wait()
+	const prompt = "PICO 有更新（1.2.5+31），请前往 GitHub 手动下载 ABPlayer-PICO.apk"
+	a.mu.Lock()
+	notice := a.notice
+	a.mu.Unlock()
+	screen := ui.NewTester(a.View(), 960, 650)
+	screen.Advance(6 * time.Second)
+	if notice != prompt || !screen.HasText(prompt) || screen.HasText("GH 更新") || screen.HasText("quest-only") {
+		t.Fatal(notice, screen.Texts())
+	}
+	click(t, screen, "前往 GitHub")
+	if !strings.HasSuffix(opened, "/releases/latest") || hits.Load() != 1 || a.apkBusy {
+		t.Fatal("PICO must only open the release page", opened, hits.Load())
+	}
+	a.devices[0].AppCode = 31
+	a.CheckAPKReleaseManual()
+	waitReleaseIdle(t, a)
+	a.saves.Wait()
+	a.mu.Lock()
+	notice = a.notice
+	a.mu.Unlock()
+	screen.Frame()
+	if !strings.Contains(notice, "PICO 头显已是最新版本") || screen.HasText(prompt) || screen.HasText("GH 更新") {
+		t.Fatal("Quest code leaked into the PICO check", notice, screen.Texts())
+	}
+	unknown, uninstalled, newer := dev, dev, dev
+	unknown.AppCode, uninstalled.Installed, newer.AppCode = 0, false, 32
+	quest := &adb.Device{Model: "Quest 3", Installed: true, AppCode: 30}
+	for _, d := range []*adb.Device{nil, &unknown, &uninstalled, &newer, quest} {
+		if picoUpdateMessage(d, a.releaseInfo) != "" {
+			t.Fatalf("unexpected update prompt for %+v", d)
+		}
 	}
 }
 

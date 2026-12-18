@@ -38,12 +38,13 @@ type ReleaseAsset struct {
 	Size        int64  `json:"size,omitempty"`
 }
 
-// ReleaseInfo summarizes the latest GitHub Release for Quest APK and desktop EXE.
+// APKAsset is the Quest download. PicoAsset is only used to notify about manual updates.
 type ReleaseInfo struct {
 	Repo         string
 	TagName      string
 	HTMLURL      string
 	APKAsset     *ReleaseAsset
+	PicoAsset    *ReleaseAsset
 	DesktopAsset *ReleaseAsset
 }
 
@@ -219,8 +220,9 @@ func (u *Updater) FetchLatest(ctx context.Context, repo string) (*ReleaseInfo, e
 	}
 	defer resp.Body.Close()
 	var manifest struct {
-		APK ReleaseAsset  `json:"apk"`
-		AVM *ReleaseAsset `json:"avm"`
+		APK  ReleaseAsset  `json:"apk"`
+		Pico *ReleaseAsset `json:"pico"`
+		AVM  *ReleaseAsset `json:"avm"`
 	}
 	const limit = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -234,6 +236,9 @@ func (u *Updater) FetchLatest(ctx context.Context, repo string) (*ReleaseInfo, e
 	if !apkName.MatchString(a.Name) || !filepath.IsLocal(a.Name) || !validDigest(a.SHA256) || strings.TrimSpace(a.Version) == "" || a.VersionCode <= 0 {
 		return nil, errors.New("latest.json 中的 APK 条目无效")
 	}
+	if p := manifest.Pico; p != nil && (p.Name != "ABPlayer-PICO.apk" || !validDigest(p.SHA256) || strings.TrimSpace(p.Version) == "" || p.VersionCode <= 0) {
+		return nil, errors.New("latest.json 中的 PICO 条目无效")
+	}
 	var desktop *ReleaseAsset
 	if manifest.AVM != nil {
 		d := *manifest.AVM
@@ -242,7 +247,8 @@ func (u *Updater) FetchLatest(ctx context.Context, repo string) (*ReleaseInfo, e
 		}
 		desktop = &d
 	}
-	return &ReleaseInfo{Repo: repo, TagName: a.Version, HTMLURL: u.origin + "/" + repo + "/releases/latest", APKAsset: &a, DesktopAsset: desktop}, nil
+	return &ReleaseInfo{Repo: repo, TagName: a.Version, HTMLURL: u.origin + "/" + repo + "/releases/latest",
+		APKAsset: &a, PicoAsset: manifest.Pico, DesktopAsset: desktop}, nil
 }
 
 func (u *Updater) DownloadReleaseAPK(ctx context.Context, rel *ReleaseInfo, destDir string, progress func(int64, int64, float64)) (string, error) {

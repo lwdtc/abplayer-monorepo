@@ -1312,9 +1312,14 @@ func (a *App) checkRelease(manual bool) {
 			a.saveAsyncLocked()
 			if manual {
 				dev := a.primaryDeviceLocked()
+				picoMessage := picoUpdateMessage(dev, rel)
 				switch {
+				case picoMessage != "":
+					noticeKind, noticeMsg = "info", picoMessage
 				case a.desktopUpdateAvailableLocked():
 					noticeKind, noticeMsg = "warn", fmt.Sprintf("主应用有新版（%s），请前往 GitHub 下载新 EXE 覆盖安装", rel.DesktopAsset.Version)
+				case dev != nil && dev.IsPico() && dev.Installed && dev.AppCode > 0 && rel != nil && rel.PicoAsset != nil:
+					noticeKind, noticeMsg = "ok", "PICO 头显已是最新版本"
 				case a.picoSelectedLocked(dev):
 					noticeKind, noticeMsg = "ok", "桌面端已检查更新，PICO 头显请使用本地安装包"
 				case rel != nil && rel.APKAsset != nil && dev != nil && dev.Installed && rel.NewerThan(dev.AppCode):

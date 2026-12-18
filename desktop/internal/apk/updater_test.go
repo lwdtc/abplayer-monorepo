@@ -170,6 +170,46 @@ func TestDiscoverLocalAPK(t *testing.T) {
 	}
 }
 
+func TestPicoManifestIsOptionalAndSeparate(t *testing.T) {
+	quest := ReleaseAsset{Name: "ABPlayer-Release.apk", Version: "1.2.5+31", VersionCode: 31, SHA256: strings.Repeat("a", 64)}
+	pico := ReleaseAsset{Name: "ABPlayer-PICO.apk", Version: "1.2.4+30", VersionCode: 30, SHA256: strings.Repeat("b", 64)}
+	for _, tc := range []struct {
+		name    string
+		asset   *ReleaseAsset
+		wantErr bool
+	}{
+		{"legacy", nil, false},
+		{"separate versions", &pico, false},
+		{"wrong platform", &quest, true},
+		{"bad hash", &ReleaseAsset{Name: pico.Name, Version: pico.Version, VersionCode: 30, SHA256: "bad"}, true},
+		{"missing code", &ReleaseAsset{Name: pico.Name, Version: pico.Version, SHA256: pico.SHA256}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				manifest := map[string]any{"apk": quest}
+				if tc.asset != nil {
+					manifest["pico"] = tc.asset
+				}
+				json.NewEncoder(w).Encode(manifest)
+			}))
+			defer s.Close()
+			u := NewUpdater()
+			u.origin = s.URL
+			rel, err := u.FetchLatest(t.Context(), "")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("unexpected manifest result: %v", err)
+			}
+			if tc.wantErr {
+				return
+			}
+			if *rel.APKAsset != quest || rel.DesktopAsset != nil || rel.NewerThan(31) ||
+				(tc.asset == nil) != (rel.PicoAsset == nil) || (tc.asset != nil && *rel.PicoAsset != pico) {
+				t.Fatalf("mixed release assets: %+v", rel)
+			}
+		})
+	}
+}
+
 func TestLatestDesktopEntry(t *testing.T) {
 	const prefix = "/qy4747/abplayer-monorepo/releases/latest/download/"
 	apkAsset := ReleaseAsset{Version: "1.2.1+6", VersionCode: 6, Name: "ABPlayer-Release.apk", SHA256: strings.Repeat("a", 64)}

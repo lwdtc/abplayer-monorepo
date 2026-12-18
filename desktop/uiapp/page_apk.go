@@ -92,8 +92,7 @@ type headsetAPKView struct {
 	apkResult   string
 }
 
-// The release feed contains a Quest APK and a shared desktop update.
-// Only the APK view is platform-specific. Keep the desktop feed intact.
+// Never expose the Quest download to the PICO installer or onboarding flow.
 func (a *App) headsetAPKLocked(dev *adb.Device) headsetAPKView {
 	v := headsetAPKView{pico: a.picoSelectedLocked(dev)}
 	if v.pico {
@@ -106,6 +105,14 @@ func (a *App) headsetAPKLocked(dev *adb.Device) headsetAPKView {
 		v.apkProgress, v.apkResult = a.apkProgress, a.apkLastResult
 	}
 	return v
+}
+
+func picoUpdateMessage(dev *adb.Device, rel *apk.ReleaseInfo) string {
+	if dev == nil || !dev.IsPico() || !dev.Installed || dev.AppCode <= 0 ||
+		rel == nil || rel.PicoAsset == nil || rel.PicoAsset.VersionCode <= dev.AppCode {
+		return ""
+	}
+	return fmt.Sprintf("PICO 有更新（%s），请前往 GitHub 手动下载 ABPlayer-PICO.apk", rel.PicoAsset.Version)
 }
 
 func (a *App) renderApkSection(c *ui.Context, pal Palette) {
@@ -129,9 +136,13 @@ func (a *App) renderApkSection(c *ui.Context, pal Palette) {
 	wirelessReady := a.wirelessReadyLocked()
 	localVer := a.headsetStatusLocked()
 	desktopUpdate := a.desktopUpdateAvailableLocked()
-	desktopRemoteVer, desktopURL := "", ""
+	picoMessage := picoUpdateMessage(dev, a.releaseInfo)
+	desktopMessage, releaseURL := "", ""
 	if desktopUpdate {
-		desktopRemoteVer, desktopURL = a.releaseInfo.DesktopAsset.Version, a.releaseInfo.HTMLURL
+		desktopMessage = fmt.Sprintf("桌面端有新版（%s），请前往 GitHub 下载新 EXE 覆盖安装", a.releaseInfo.DesktopAsset.Version)
+	}
+	if a.releaseInfo != nil {
+		releaseURL = a.releaseInfo.HTMLURL
 	}
 	checking := a.releaseLoading
 	a.mu.Unlock()
@@ -224,9 +235,6 @@ func (a *App) renderApkSection(c *ui.Context, pal Palette) {
 					}
 				}
 				checkTip := "检查桌面端与头显更新"
-				if v.pico {
-					checkTip = "检查桌面端更新"
-				}
 				if checking {
 					checkTip = "正在连通 GitHub 检查更新…"
 				}
@@ -251,13 +259,18 @@ func (a *App) renderApkSection(c *ui.Context, pal Palette) {
 			ui.Text(c, pluginStatus).FillWidth().FontSize(11.5).TextColor(pCol).SingleLine().Tooltip(pluginStatus)
 		}
 
-		if desktopUpdate {
-			msg := fmt.Sprintf("桌面端有新版（%s），请前往 GitHub 下载新 EXE 覆盖安装", desktopRemoteVer)
+		if desktopUpdate || picoMessage != "" {
 			ui.Row(c.Key("desktop-update-row")).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Text(c, msg).Grow(1).FontSize(12).TextColor(pal.StatusWarn).SingleLine().Tooltip(msg)
-				if desktopURL != "" {
+				ui.Column(c).Grow(1).Gap(4).Children(func() {
+					for _, msg := range []string{picoMessage, desktopMessage} {
+						if msg != "" {
+							ui.Text(c, msg).FillWidth().FontSize(12).TextColor(pal.StatusWarn).SingleLine().Tooltip(msg)
+						}
+					}
+				})
+				if releaseURL != "" {
 					if pillButton(c, "desktop-open-gh", pal, iconExternal, "前往 GitHub", true, false) {
-						a.openExternal(desktopURL)
+						a.openExternal(releaseURL)
 					}
 				}
 			})
