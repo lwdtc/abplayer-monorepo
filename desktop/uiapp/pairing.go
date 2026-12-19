@@ -20,6 +20,8 @@ type syncSelection struct {
 	spatial  bool
 	bilibili bool
 	external bool
+	cloud    bool
+	emby     bool
 }
 
 func (s syncSelection) count() int {
@@ -34,6 +36,12 @@ func (s syncSelection) count() int {
 		n++
 	}
 	if s.external {
+		n++
+	}
+	if s.cloud {
+		n++
+	}
+	if s.emby {
 		n++
 	}
 	return n
@@ -53,6 +61,12 @@ func (s syncSelection) labels() []string {
 	if s.external {
 		out = append(out, "第三方源")
 	}
+	if s.cloud {
+		out = append(out, "网盘")
+	}
+	if s.emby {
+		out = append(out, "Emby")
+	}
 	return out
 }
 
@@ -62,6 +76,8 @@ type syncPickerState struct {
 	spatial  bool
 	bilibili bool
 	external bool
+	cloud    bool
+	emby     bool
 }
 
 // Retain only a fingerprint of sensitive payload fields while a receipt
@@ -70,33 +86,46 @@ type pairSelection struct {
 	target, avm, spatial, library string
 	extOrigin, extAuth, extName   string
 	token, cookie, extSecret      [sha256.Size]byte
+	cloudDigest, embyDigest       [sha256.Size]byte
 	account                       int64
 	pico                          bool
 	spatialBound                  bool
 	avmEnabled                    bool
+	cloudEnabled                  bool
+	embyEnabled                   bool
 	custom                        bool
 	pushAvm                       bool
 	pushSpatial                   bool
 	pushBili                      bool
 	pushExternal                  bool
+	pushCloud                     bool
+	pushEmby                      bool
 }
 
 func (a *App) pairSelectionLocked() pairSelection {
 	pushExt := a.settings.PushExternal && a.externalSyncStatusLocked().ready
-	return a.pairSelectionForAllLocked(a.settings.PushAvm, a.settings.PushSpatial, a.settings.PushBilibili, pushExt, false)
+	pushCloud := a.settings.PushCloudDrives && a.cloudSyncStatusLocked().ready
+	pushEmby := a.settings.PushEmbyServers && a.embySyncStatusLocked().ready
+	return a.pairSelectionForSelectionLocked(a.settings.PushAvm, a.settings.PushSpatial, a.settings.PushBilibili, pushExt, pushCloud, pushEmby, false)
 }
 
 func (a *App) pairSelectionForLocked(pushAvm, pushSpatial, pushBili, custom bool) pairSelection {
-	return a.pairSelectionForAllLocked(pushAvm, pushSpatial, pushBili, false, custom)
+	return a.pairSelectionForSelectionLocked(pushAvm, pushSpatial, pushBili, false, false, false, custom)
 }
 
 func (a *App) pairSelectionForAllLocked(pushAvm, pushSpatial, pushBili, pushExternal, custom bool) pairSelection {
+	return a.pairSelectionForSelectionLocked(pushAvm, pushSpatial, pushBili, pushExternal, false, false, custom)
+}
+
+func (a *App) pairSelectionForSelectionLocked(pushAvm, pushSpatial, pushBili, pushExternal, pushCloud, pushEmby, custom bool) pairSelection {
 	s := pairSelection{
 		custom:       custom,
 		pushAvm:      pushAvm,
 		pushSpatial:  pushSpatial,
 		pushBili:     pushBili,
 		pushExternal: pushExternal,
+		pushCloud:    pushCloud,
+		pushEmby:     pushEmby,
 	}
 	if d := a.primaryDeviceLocked(); d != nil {
 		s.target = d.Serial
@@ -125,12 +154,20 @@ func (a *App) pairSelectionForAllLocked(pushAvm, pushSpatial, pushBili, pushExte
 			s.extSecret = sha256.Sum256([]byte(a.resolvedExternalSecretLocked(origin)))
 		}
 	}
+	if pushCloud && !a.settings.Staging() {
+		s.cloudEnabled = a.settings.CloudDriveEnabled
+		s.cloudDigest = fingerprintJSON(a.buildCloudPayloadsLocked())
+	}
+	if pushEmby && !a.settings.Staging() {
+		s.embyEnabled = a.settings.EmbyEnabled
+		s.embyDigest = fingerprintJSON(a.buildEmbyPayloadsLocked())
+	}
 	return s
 }
 
 func (a *App) currentSelectionForLocked(want pairSelection) pairSelection {
 	if want.custom {
-		return a.pairSelectionForAllLocked(want.pushAvm, want.pushSpatial, want.pushBili, want.pushExternal, true)
+		return a.pairSelectionForSelectionLocked(want.pushAvm, want.pushSpatial, want.pushBili, want.pushExternal, want.pushCloud, want.pushEmby, true)
 	}
 	return a.pairSelectionLocked()
 }
@@ -407,15 +444,19 @@ func (a *App) openSyncPicker() {
 	spatialSt := a.spatialSyncStatusLocked()
 	biliSt := a.biliSyncStatusLocked()
 	extSt := a.externalSyncStatusLocked()
+	cloudSt := a.cloudSyncStatusLocked()
+	embySt := a.embySyncStatusLocked()
 	pick := syncPickerState{
 		open:     true,
 		avm:      avmSt.ready && a.settings.PushAvm,
 		spatial:  spatialSt.ready && (a.settings.PushSpatial || a.settings.SpatialSyncPending),
 		bilibili: biliSt.ready && a.settings.PushBilibili,
 		external: extSt.ready && a.settings.PushExternal,
+		cloud:    cloudSt.ready && a.settings.PushCloudDrives,
+		emby:     embySt.ready && a.settings.PushEmbyServers,
 	}
 	// If saved switches don't select any currently-ready item, pre-select available ones so the modal is immediately actionable.
-	if !pick.avm && !pick.spatial && !pick.bilibili && !pick.external {
+	if !pick.avm && !pick.spatial && !pick.bilibili && !pick.external && !pick.cloud && !pick.emby {
 		if avmSt.ready {
 			pick.avm = true
 		} else if spatialSt.ready {
@@ -496,7 +537,7 @@ func (a *App) checkedPayloadLocked(item string) (syncpush.ConfigPayload, error) 
 func (a *App) checkedPayloadWithSelectionLocked(item string, customSel *syncSelection) (syncpush.ConfigPayload, error) {
 	var p syncpush.ConfigPayload
 	if customSel != nil {
-		p = a.buildPushPayloadForAllLocked(customSel.avm, customSel.spatial, customSel.bilibili, customSel.external)
+		p = a.buildPushPayloadForSelectionLocked(customSel.avm, customSel.spatial, customSel.bilibili, customSel.external, customSel.cloud, customSel.emby)
 	} else {
 		p = a.buildPushPayloadLocked()
 	}
@@ -505,25 +546,33 @@ func (a *App) checkedPayloadWithSelectionLocked(item string, customSel *syncSele
 		p.SpatialOrigin = ""
 		p.BilibiliCookie = ""
 		p.ExtSourceOrigin, p.ExtSourceName, p.ExtSourceDial, p.ExtSourceAuth, p.ExtSourceSecret = "", "", "", "", ""
+		p.CloudDrives, p.CloudDriveEnabled, p.EmbyServers, p.EmbyEnabled = nil, nil, nil, nil
 	case "spatial":
 		p.AvmOrigin = ""
 		p.AvmToken = ""
 		p.AvmEnabled = nil
 		p.BilibiliCookie = ""
 		p.ExtSourceOrigin, p.ExtSourceName, p.ExtSourceDial, p.ExtSourceAuth, p.ExtSourceSecret = "", "", "", "", ""
+		p.CloudDrives, p.CloudDriveEnabled, p.EmbyServers, p.EmbyEnabled = nil, nil, nil, nil
 	case "bilibili":
 		p.AvmOrigin = ""
 		p.AvmToken = ""
 		p.AvmEnabled = nil
 		p.SpatialOrigin = ""
 		p.ExtSourceOrigin, p.ExtSourceName, p.ExtSourceDial, p.ExtSourceAuth, p.ExtSourceSecret = "", "", "", "", ""
+		p.CloudDrives, p.CloudDriveEnabled, p.EmbyServers, p.EmbyEnabled = nil, nil, nil, nil
 	case "external":
-		p = a.buildPushPayloadForAllLocked(false, false, false, true)
+		p = a.buildPushPayloadForSelectionLocked(false, false, false, true, false, false)
+	case "cloud_drive":
+		p = a.buildPushPayloadForSelectionLocked(false, false, false, false, true, false)
+	case "emby":
+		p = a.buildPushPayloadForSelectionLocked(false, false, false, false, false, true)
 	case "pending-spatial":
 		// A new headset or LAN scan cannot be assumed to have received the
 		// shared AVM token. Send both endpoints, never the user's cookies.
 		p.BilibiliCookie = ""
 		p.ExtSourceOrigin, p.ExtSourceName, p.ExtSourceDial, p.ExtSourceAuth, p.ExtSourceSecret = "", "", "", "", ""
+		p.CloudDrives, p.CloudDriveEnabled, p.EmbyServers, p.EmbyEnabled = nil, nil, nil, nil
 		if !a.settings.SpatialSyncPending || !a.sameLibraryLocked() || p.AvmOrigin != a.localAvmOriginLocked() ||
 			p.SpatialOrigin != fmt.Sprintf("http://%s:%d", a.activeLANIPLocked(), a.settings.SpatialPort) {
 			return p, errors.New("请先启动匹配的电脑播放和 PC 3D 转换服务，并使用自动地址")
@@ -532,7 +581,9 @@ func (a *App) checkedPayloadWithSelectionLocked(item string, customSel *syncSele
 	default:
 		return p, errors.New("同步项无效")
 	}
-	if p.AvmOrigin == "" && p.SpatialOrigin == "" && p.BilibiliCookie == "" && p.ExtSourceOrigin == "" {
+	reqCloud := len(p.CloudDrives) > 0 || p.CloudDriveEnabled != nil
+	reqEmby := len(p.EmbyServers) > 0 || p.EmbyEnabled != nil
+	if p.AvmOrigin == "" && p.SpatialOrigin == "" && p.BilibiliCookie == "" && p.ExtSourceOrigin == "" && !reqCloud && !reqEmby {
 		return p, errors.New("请勾选有效配置或先登录 B 站")
 	}
 	if p.AvmOrigin != "" || p.SpatialOrigin != "" {
@@ -590,7 +641,7 @@ func (a *App) beginPairingCore(item string, customSel *syncSelection) {
 		a.setNotice("warn", "请先通过数据线连接头显")
 		return
 	}
-	if item != "" && item != "pending-spatial" && item != "avm-sync" && item != "external" && a.lastPairSerial != d.Serial {
+	if item != "" && item != "pending-spatial" && item != "avm-sync" && item != "external" && item != "cloud_drive" && item != "emby" && a.lastPairSerial != d.Serial {
 		a.mu.Unlock()
 		a.setNotice("warn", "请先选中原来配对的头显")
 		return
@@ -622,10 +673,28 @@ func (a *App) beginPairingCore(item string, customSel *syncSelection) {
 			s := syncSelection{external: true}
 			customSel = &s
 		}
+	} else if item == "cloud_drive" {
+		if a.pushBusy || a.apkBusy {
+			a.mu.Unlock()
+			return
+		}
+		if customSel == nil {
+			s := syncSelection{cloud: true}
+			customSel = &s
+		}
+	} else if item == "emby" {
+		if a.pushBusy || a.apkBusy {
+			a.mu.Unlock()
+			return
+		}
+		if customSel == nil {
+			s := syncSelection{emby: true}
+			customSel = &s
+		}
 	} else if item != "" {
 		a.invalidateChangedPairingLocked()
 		r := a.lastAck.Results
-		if a.lastAck.Status != "partial" || !(item == "avm" && r.Avm.Failed() || item == "spatial" && r.Spatial.Failed() || item == "bilibili" && r.Bilibili.Failed() || item == "external" && r.ExternalFailed()) {
+		if a.lastAck.Status != "partial" || !(item == "avm" && r.Avm.Failed() || item == "spatial" && r.Spatial.Failed() || item == "bilibili" && r.Bilibili.Failed() || item == "external" && r.ExternalFailed() || item == "cloud_drive" && r.CloudDriveFailed() || item == "emby" && r.EmbyFailed()) {
 			a.mu.Unlock()
 			return
 		}
@@ -665,7 +734,7 @@ func (a *App) beginPairingCore(item string, customSel *syncSelection) {
 		if err == nil {
 			var selection pairSelection
 			if customSel != nil {
-				selection = a.pairSelectionForAllLocked(customSel.avm, customSel.spatial, customSel.bilibili, customSel.external, true)
+				selection = a.pairSelectionForSelectionLocked(customSel.avm, customSel.spatial, customSel.bilibili, customSel.external, customSel.cloud, customSel.emby, true)
 			} else {
 				selection = a.pairSelectionLocked()
 			}
@@ -791,6 +860,8 @@ func (a *App) finishPairing(gen uint64, ack syncpush.AckResult, err error) {
 				spatial:  a.pairSelection.pushSpatial,
 				bilibili: a.pairSelection.pushBili,
 				external: a.pairSelection.pushExternal,
+				cloud:    a.pairSelection.pushCloud,
+				emby:     a.pairSelection.pushEmby,
 			}.labels()
 			if len(pushed) > 0 {
 				msg = "已覆盖同步：" + strings.Join(pushed, "、")
@@ -813,7 +884,18 @@ func (a *App) finishPairing(gen uint64, ack syncpush.AckResult, err error) {
 		if ack.Results.ExternalFailed() {
 			failed = append(failed, "第三方源")
 		}
+		if ack.Results.CloudDriveFailed() {
+			failed = append(failed, "网盘")
+		}
+		if ack.Results.EmbyFailed() {
+			failed = append(failed, "Emby")
+		}
 		kind, msg = "warn", "部分失败（partial）· "+strings.Join(failed, "、")+"未保存或未通过验证"
+		if strings.Contains(ack.Message, "升级") ||
+			(ack.Results.CloudDrive != nil && strings.Contains(ack.Results.CloudDrive.Message, "升级")) ||
+			(ack.Results.Emby != nil && strings.Contains(ack.Results.Emby.Message, "升级")) {
+			msg += "（请升级头显 APK）"
+		}
 	case ack.OK && ack.Status == "legacy":
 		kind, msg = "warn", "已下发（旧版头显未逐项校验，建议升级 APK）"
 	case ack.Status == "rejected":
@@ -822,6 +904,9 @@ func (a *App) finishPairing(gen uint64, ack syncpush.AckResult, err error) {
 		kind, msg = "info", "本次同步已取消"
 	case ack.Status == "unconfirmed":
 		kind, msg = "warn", "等待超时，未收到头显确认"
+		if strings.TrimSpace(ack.Message) != "" {
+			msg = strings.TrimSpace(ack.Message)
+		}
 	}
 	a.pushStatus = msg
 	a.noticeKind, a.notice, a.noticeUntil = kind, msg, time.Now().Add(5*time.Second)

@@ -232,6 +232,7 @@ func (a *App) renderSettingsOverlay(c *ui.Context, pal Palette) {
 						})
 						a.renderExternalSourceSettings(c, pal, cfg)
 					}
+					a.renderRemoteMediaSettings(c, pal, cfg)
 				})
 			})
 

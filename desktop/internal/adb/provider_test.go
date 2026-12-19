@@ -3,8 +3,10 @@ package adb
 import (
 	"archive/zip"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -207,6 +209,21 @@ func TestInspectProviderAPK(t *testing.T) {
 	info, err := InspectProviderAPK(apkPath)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
+	}
+	if _, err := InspectPlayerAPK(apkPath); !errors.Is(err, ErrProviderAPK) {
+		t.Fatal("provider was not recognized during discovery", err)
+	}
+	client := fakeADB(t, "normal", packageVersion{})
+	err = client.InstallAPK(t.Context(), "q", apkPath, nil)
+	if !errors.Is(err, ErrProviderAPK) || !strings.Contains(err.Error(), "装插件包") {
+		t.Fatal("plugin must be rejected before ADB with an actionable message", err)
+	}
+	player := apkFixture(t, "lib/arm64-v8a/libOVRPlugin.so")
+	if _, err := client.InstallProviderAPK(t.Context(), "q", player, nil); err == nil || !strings.Contains(err.Error(), "主程序") {
+		t.Fatal("player selected in plugin picker", err)
+	}
+	if _, err := os.Stat(os.Getenv("ABPLAYER_TEST_ADB_TRACE")); !os.IsNotExist(err) {
+		t.Fatal("wrong picker touched ADB", err)
 	}
 	if info.Package != "com.example.provider" || info.VersionCode != 2 || info.ServiceName != "com.example.provider.MediaProviderService" ||
 		info.Label != "Demo Source" || info.Dialect != "tvcore-1" {

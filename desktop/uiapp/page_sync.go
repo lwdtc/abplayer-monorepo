@@ -228,6 +228,8 @@ func (a *App) renderSyncPage(c *ui.Context, pal Palette) {
 							{"spatial", "重试 PC 3D 转换", ack.Results.Spatial.Failed()},
 							{"bilibili", "重试 B 站", ack.Results.Bilibili.Failed()},
 							{"external", "重试第三方源", ack.Results.ExternalFailed()},
+							{"cloud_drive", "重试网盘", ack.Results.CloudDriveFailed()},
+							{"emby", "重试 Emby", ack.Results.EmbyFailed()},
 						} {
 							if item.failed && pillButton(c, "retry-"+item.id, pal, iconRefresh, item.label, false, apkBusy || busy) {
 								a.retryPairing(item.id)

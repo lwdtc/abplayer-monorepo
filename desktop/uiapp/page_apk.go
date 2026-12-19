@@ -83,26 +83,41 @@ func (a *App) picoSelectedLocked(dev *adb.Device) bool {
 }
 
 type headsetAPKView struct {
-	pico        bool
-	rel         *apk.ReleaseInfo
-	relLoading  bool
-	relErr      string
-	localAPK    *apk.LocalAPK
-	apkProgress float64
-	apkResult   string
+	pico          bool
+	rel           *apk.ReleaseInfo
+	relLoading    bool
+	relErr        string
+	localAPK      *apk.LocalAPK
+	localHint     string
+	installedFrom *apk.LocalAPK
+	apkProgress   float64
+	apkResult     string
 }
 
 // Never expose the Quest download to the PICO installer or onboarding flow.
 func (a *App) headsetAPKLocked(dev *adb.Device) headsetAPKView {
 	v := headsetAPKView{pico: a.picoSelectedLocked(dev)}
-	if v.pico {
-		v.localAPK = a.picoAPK
-	} else {
-		v.localAPK = a.localAPK
+	if !v.pico {
 		v.rel, v.relLoading, v.relErr = a.releaseInfo, a.releaseLoading, a.releaseErr
+	}
+	if matches := a.localAPKs.For(v.pico); len(matches) > 0 {
+		v.localAPK = &matches[0]
+	}
+	if v.localAPK == nil || !v.localAPK.Adjacent {
+		platform := "Quest"
+		if v.pico {
+			platform = "PICO"
+		}
+		switch {
+		case a.localAPKs.HasPlugin:
+			v.localHint = "已跳过媒体源插件，同目录缺少 " + platform + " 主程序。插件请用「头显」里的「装插件包」。"
+		case len(a.localAPKs.For(!v.pico)) > 0 && a.localAPKs.For(!v.pico)[0].Adjacent:
+			v.localHint = "已跳过另一平台的安装包，同目录缺少 " + platform + " 主程序。"
+		}
 	}
 	if a.apkBusy || a.apkTargetSerial == "" || (dev != nil && dev.Serial == a.apkTargetSerial && v.pico == a.apkTargetPico) {
 		v.apkProgress, v.apkResult = a.apkProgress, a.apkLastResult
+		v.installedFrom = a.apkLocalSource
 	}
 	return v
 }
@@ -148,6 +163,7 @@ func (a *App) renderApkSection(c *ui.Context, pal Palette) {
 	a.mu.Unlock()
 
 	questOn := dev != nil
+	preferLocal := locAPK != nil && locAPK.Adjacent && dev != nil && (!dev.Installed || locAPK.VersionCode > dev.AppCode)
 	remoteVer := "未检测"
 	hasRemoteAPK := rel != nil && rel.APKAsset != nil
 	if rel != nil && rel.TagName != "" {
@@ -200,13 +216,15 @@ func (a *App) renderApkSection(c *ui.Context, pal Palette) {
 					if prog < 1 {
 						subCol = pal.StatusWarn
 					}
+				} else if locAPK != nil {
+					sub = fmt.Sprintf("本地 %s · %s (%s)", locAPK.Version, locAPK.Name, humanBytes(locAPK.Size))
+				} else if v.localHint != "" {
+					sub = v.localHint
 				} else if relErr != "" {
 					sub = relErr
 					subCol = pal.StatusWarn
-				} else if locAPK != nil {
-					sub = fmt.Sprintf("本地包就绪：%s (%s)", locAPK.Name, humanBytes(locAPK.Size))
 				} else if v.pico {
-					sub = "请选择 PICO Space Pro 专用 APK，或将 ABPlayer-PICO.apk 放在桌面端同一目录"
+					sub = "请选择 PICO 主程序，或将 APK 放在桌面端同一目录"
 				}
 				ui.Text(c, sub).FontSize(12).TextColor(subCol).SingleLine().Tooltip(sub)
 			})
@@ -216,18 +234,16 @@ func (a *App) renderApkSection(c *ui.Context, pal Palette) {
 					if pillButton(c, "apk-gh-cancel", pal, iconStop, "取消下载", false, false) {
 						a.CancelAPKDownload()
 					}
-				} else if !v.pico && pillButton(c, "apk-gh-install", pal, iconCloud, "GH 更新", hasRemoteAPK, busy || pluginBusy || pairing || !hasRemoteAPK || !questOn) {
+				} else if !v.pico && pillButton(c, "apk-gh-install", pal, iconCloud, "GH 更新", hasRemoteAPK && !preferLocal, busy || pluginBusy || pairing || !hasRemoteAPK || !questOn) {
 					a.DownloadAndInstallReleaseAPK()
 				}
 				if locAPK != nil {
-					if pillButton(c, "apk-install-local", pal, iconApk, "本地直装", false, busy || pluginBusy || pairing || !questOn) {
+					if pillButton(c, "apk-install-local", pal, iconApk, "本地直装", preferLocal, busy || pluginBusy || pairing || !questOn) {
 						a.installLocalAPK(locAPK.Path, dev, false)
 					}
 				}
-				if locAPK == nil || v.pico {
-					if pillButton(c, "apk-pick-local", pal, iconFolder, "选包安装", false, busy || pluginBusy || pairing || !questOn) {
-						a.PickLocalAPKAndInstall()
-					}
+				if pillButton(c, "apk-pick-local", pal, iconFolder, "选包安装", false, busy || pluginBusy || pairing || !questOn) {
+					a.PickLocalAPKAndInstall()
 				}
 				if !staging {
 					if pillButton(c, "apk-install-provider", pal, iconPlus, "装插件包", false, busy || pluginBusy || pairing || !questOn) {

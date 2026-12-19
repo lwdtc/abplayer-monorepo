@@ -30,8 +30,9 @@ namespace ABPlayer
         readonly Tween loginFade = new();
         IDisposable viewChanges, overlayChanges;
         Button[] audioModeButtons, audioPresetButtons;
-        Button followSceneReverbButton, spatialEnvironmentButton, cameraPermissionButton, showAvmLibraryButton, loginBilibiliButton, logoutBilibiliButton;
+        Button followSceneReverbButton, spatialEnvironmentButton, cameraPermissionButton, showAvmLibraryButton, showCloudDriveButton, showEmbyButton, loginBilibiliButton, logoutBilibiliButton;
         Button bilibiliOverseasButton;
+        Button sceneAntialiasingButton;
 
         public static SettingsPanelView Instance { get; private set; }
 
@@ -112,6 +113,7 @@ namespace ABPlayer
             RefreshServiceAndAccountStatus();
             RefreshAvmToggle();
             RefreshBilibiliOverseasToggle();
+            RefreshSceneAntialiasing();
             RefreshPermissionControl();
         }
 
@@ -139,10 +141,23 @@ namespace ABPlayer
             cameraPermissionButton.name = "EnablePassthroughGlassPermission";
             Place((RectTransform)cameraPermissionButton.transform, -760f, -8f, 280f, 48f);
 
+            // Dedicated "侧栏显示" row so the primary action row at y=-8 never overflows.
+            Label("SidebarVisibilityLabel", "侧栏显示", -650f, -74f, 500f);
             showAvmLibraryButton = CatalogWidgets.PillButton(root, "显示 AVM 片匣：开",
                 ToggleAvmLibrary, appearance, Store == null || Store.AvmEnabled, false, ControlFontSize);
             showAvmLibraryButton.name = "ToggleAvmLibrary";
-            Place((RectTransform)showAvmLibraryButton.transform, -362f, -8f, 268f, 48f);
+            Place((RectTransform)showAvmLibraryButton.transform, -216f, -74f, 268f, 48f);
+
+            showCloudDriveButton = CatalogWidgets.PillButton(root, "显示网盘：开",
+                ToggleCloudDrive, appearance, Store == null || Store.CloudDriveEnabled, false, ControlFontSize);
+            showCloudDriveButton.name = "ToggleCloudDrive";
+            Place((RectTransform)showCloudDriveButton.transform, 58f, -74f, 240f, 48f);
+
+            showEmbyButton = CatalogWidgets.PillButton(root, "显示 Emby：开",
+                ToggleEmby, appearance, Store == null || Store.EmbyEnabled, false, ControlFontSize);
+            showEmbyButton.name = "ToggleEmby";
+            Place((RectTransform)showEmbyButton.transform, 318f, -74f, 240f, 48f);
+
             RefreshAvmToggle();
 
             ActionButton("SaveConnections", "保存连接设置", -130f, 152f, SaveConnections);
@@ -154,19 +169,19 @@ namespace ABPlayer
             logoutBilibiliButton.gameObject.SetActive(false);
 
             serviceSummary = CatalogWidgets.PanelText(root, "ServiceAvailabilitySummary", "", 18f, new Color(1f, 1f, 1f, 0.80f));
-            Place(serviceSummary.rectTransform, 0f, -64f, 1780f, 34f);
+            Place(serviceSummary.rectTransform, 0f, -124f, 1780f, 34f);
 
             status = CatalogWidgets.PanelText(root, "ConnectionStatus", "", ControlFontSize, new Color(1f, 1f, 1f, 0.94f));
-            Place(status.rectTransform, 0f, -100f, 1780f, 36f);
+            Place(status.rectTransform, 0f, -160f, 1780f, 36f);
 
             // Spatial Audio section
             var dividerRect = CatalogWidgets.Rect(root, "AudioDivider");
-            Place(dividerRect, 0f, -132f, 1800f, 2f);
+            Place(dividerRect, 0f, -190f, 1800f, 2f);
             var dividerImg = dividerRect.gameObject.AddComponent<Image>();
             dividerImg.color = new Color(1f, 1f, 1f, 0.16f);
             dividerImg.raycastTarget = false;
 
-            Label("AudioModeLabel", "空间音频模式", -650f, -205f, 500f);
+            Label("AudioModeLabel", "空间音频模式", -650f, -254f, 500f);
             audioModeButtons = new Button[AudioModes.Length];
             for (int i = 0; i < AudioModes.Length; i++)
             {
@@ -175,11 +190,11 @@ namespace ABPlayer
                     () => SpatialAudioBridge.SetMode(spec.mode), appearance,
                     SpatialAudioBridge.Mode == spec.mode, false, ControlFontSize);
                 btn.name = spec.id;
-                Place((RectTransform)btn.transform, 77f + i * 204f, -205f, 186f, 50f);
+                Place((RectTransform)btn.transform, 77f + i * 204f, -254f, 186f, 50f);
                 audioModeButtons[i] = btn;
             }
 
-            Label("AudioPresetLabel", "音效预设", -650f, -285f, 500f);
+            Label("AudioPresetLabel", "音效预设", -650f, -326f, 500f);
             int presetCount = Mathf.Min(5, SpatialAudioBridge.PresetCount);
             audioPresetButtons = new Button[presetCount];
             for (int i = 0; i < presetCount; i++)
@@ -190,25 +205,35 @@ namespace ABPlayer
                     () => SpatialAudioBridge.SetPreset(presetIndex), appearance,
                     SpatialAudioBridge.Preset == presetIndex, false, ControlFontSize);
                 btn.name = "AudioPreset" + SpatialAudioBridge.PresetName(presetIndex);
-                Place((RectTransform)btn.transform, 61f + i * 170f, -285f, 154f, 48f);
+                Place((RectTransform)btn.transform, 61f + i * 170f, -326f, 154f, 48f);
                 audioPresetButtons[i] = btn;
             }
 
-            Label("AudioReverbLabel", "空间环境与混响", -650f, -365f, 500f);
+            Label("AudioReverbLabel", "空间环境与混响", -650f, -398f, 500f);
             followSceneReverbButton = CatalogWidgets.PillButton(root, "跟随场景混响",
                 () => SpatialAudioBridge.SetFollowSceneReverb(!SpatialAudioBridge.FollowSceneReverb),
                 appearance, SpatialAudioBridge.FollowSceneReverb, false, ControlFontSize);
             followSceneReverbButton.name = "AudioFollowSceneReverb";
-            Place((RectTransform)followSceneReverbButton.transform, 94f, -365f, 220f, 48f);
+            Place((RectTransform)followSceneReverbButton.transform, 94f, -398f, 220f, 48f);
 
             spatialEnvironmentButton = CatalogWidgets.PillButton(root, "环境：透视空间",
                 () => EnvironmentDockButton.Instance?.OpenPopupFromExternal(),
                 appearance, false, false, ControlFontSize);
             spatialEnvironmentButton.name = "SettingsSpatialEnvironment";
-            Place((RectTransform)spatialEnvironmentButton.transform, 356f, -365f, 272f, 48f);
+            Place((RectTransform)spatialEnvironmentButton.transform, 356f, -398f, 272f, 48f);
+
+            if (SceneAntialiasing.Available)
+            {
+                sceneAntialiasingButton = CatalogWidgets.PillButton(root, "场景抗锯齿",
+                    ToggleSceneAntialiasing, appearance, SceneAntialiasing.Enabled, false, ControlFontSize);
+                sceneAntialiasingButton.name = "ToggleSceneAntialiasing";
+                var environmentRow = ((RectTransform)spatialEnvironmentButton.transform).anchoredPosition.y;
+                Place((RectTransform)sceneAntialiasingButton.transform, 668f, environmentRow, 320f, 48f);
+                RefreshSceneAntialiasing();
+            }
 
             audioHint = CatalogWidgets.PanelText(root, "AudioHint", "", 18f, new Color(1f, 1f, 1f, 0.85f));
-            Place(audioHint.rectTransform, 0f, -418f, 1780f, 36f);
+            Place(audioHint.rectTransform, 0f, -450f, 1780f, 36f);
 
             loginBackdrop = CatalogWidgets.Rect(root, "扫码遮罩");
             CatalogWidgets.Stretch(loginBackdrop);
@@ -390,11 +415,54 @@ namespace ABPlayer
 
         void RefreshAvmToggle()
         {
-            if (!showAvmLibraryButton) return;
-            bool enabled = Store == null || Store.AvmEnabled;
-            CatalogWidgets.SetPillSelected(showAvmLibraryButton, enabled);
-            var lbl = showAvmLibraryButton.GetComponentInChildren<TMP_Text>(true);
-            if (lbl) lbl.text = enabled ? "显示 AVM 片匣：开" : "显示 AVM 片匣：关";
+            if (showAvmLibraryButton)
+            {
+                bool enabled = Store == null || Store.AvmEnabled;
+                CatalogWidgets.SetPillSelected(showAvmLibraryButton, enabled);
+                var lbl = showAvmLibraryButton.GetComponentInChildren<TMP_Text>(true);
+                if (lbl) lbl.text = enabled ? "显示 AVM 片匣：开" : "显示 AVM 片匣：关";
+            }
+            RefreshRemoteSidebarToggles();
+        }
+
+        void ToggleCloudDrive()
+        {
+            var net = PlayerApp.GetNetworkManager();
+            if (!net) return;
+            Haptics.Click();
+            bool next = !net.Connections.CloudDriveEnabled;
+            net.SetCloudDriveEnabled(next);
+            RefreshRemoteSidebarToggles();
+            if (status) status.text = next ? "已开启网盘侧栏入口" : "已隐藏网盘侧栏入口（已保存连接与凭据不会删除）";
+        }
+
+        void ToggleEmby()
+        {
+            var net = PlayerApp.GetNetworkManager();
+            if (!net) return;
+            Haptics.Click();
+            bool next = !net.Connections.EmbyEnabled;
+            net.SetEmbyEnabled(next);
+            RefreshRemoteSidebarToggles();
+            if (status) status.text = next ? "已开启 Emby 侧栏入口" : "已隐藏 Emby 侧栏入口（已保存服务器与凭据不会删除）";
+        }
+
+        void RefreshRemoteSidebarToggles()
+        {
+            if (showCloudDriveButton)
+            {
+                bool on = Store == null || Store.CloudDriveEnabled;
+                CatalogWidgets.SetPillSelected(showCloudDriveButton, on);
+                var lbl = showCloudDriveButton.GetComponentInChildren<TMP_Text>(true);
+                if (lbl) lbl.text = on ? "显示网盘：开" : "显示网盘：关";
+            }
+            if (showEmbyButton)
+            {
+                bool on = Store == null || Store.EmbyEnabled;
+                CatalogWidgets.SetPillSelected(showEmbyButton, on);
+                var lbl = showEmbyButton.GetComponentInChildren<TMP_Text>(true);
+                if (lbl) lbl.text = on ? "显示 Emby：开" : "显示 Emby：关";
+            }
         }
 
         void ToggleBilibiliOverseas()
@@ -414,6 +482,27 @@ namespace ABPlayer
             CatalogWidgets.SetPillSelected(bilibiliOverseasButton, enabled);
             var label = bilibiliOverseasButton.GetComponentInChildren<TMP_Text>(true);
             if (label) label.text = enabled ? "B站海外兼容模式：开" : "B站海外兼容模式：关";
+        }
+
+        void ToggleSceneAntialiasing()
+        {
+            Haptics.Click();
+            SceneAntialiasing.Toggle();
+            RefreshSceneAntialiasing();
+            if (!status) return;
+            status.text = !SceneAntialiasing.RestartRequired ? "已恢复当前的抗锯齿设置，无需重启。"
+                : SceneAntialiasing.Enabled ? "重启 ABPlayer 后开启 2× MSAA。场景边缘会更平滑，复杂场景可能掉帧。"
+                : "重启 ABPlayer 后关闭场景抗锯齿，优先保持帧率。";
+        }
+
+        void RefreshSceneAntialiasing()
+        {
+            if (!sceneAntialiasingButton) return;
+            bool enabled = SceneAntialiasing.Enabled;
+            CatalogWidgets.SetPillSelected(sceneAntialiasingButton, enabled);
+            var label = sceneAntialiasingButton.GetComponentInChildren<TMP_Text>(true);
+            if (label) label.text = (enabled ? "场景抗锯齿：2×" : "场景抗锯齿：关") +
+                (SceneAntialiasing.RestartRequired ? " · 待重启" : "");
         }
 
         void OnCapabilitiesChanged(ServiceCapabilitySnapshot _) => RefreshServiceAndAccountStatus();

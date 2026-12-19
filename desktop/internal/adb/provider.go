@@ -99,7 +99,12 @@ func (c *Client) InstallProviderAPK(ctx context.Context, serial, apkPath string,
 			onLine(fmt.Sprintf("安装插件 %s (%s)", want.Label, want.Package))
 		}
 	}
-	args := c.targetArgs(serial, "install", "-r", apkPath)
+	installPath, cleanup, err := adbInstallPath(apkPath)
+	if err != nil {
+		return ProviderAPKInfo{}, fmt.Errorf("准备插件临时文件失败: %w", err)
+	}
+	defer cleanup()
+	args := c.targetArgs(serial, "install", "-r", installPath)
 	runCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 

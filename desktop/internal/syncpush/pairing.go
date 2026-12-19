@@ -37,8 +37,12 @@ type ConfigPayload struct {
 	ExtSourceOrigin string `json:"ext_source_origin,omitempty"`
 	ExtSourceDial   string `json:"ext_source_dialect,omitempty"`
 	ExtSourceAuth   string `json:"ext_source_auth_mode,omitempty"`
-	ExtSourceSecret string `json:"ext_source_secret,omitempty"`
-	TrustedUSB      bool   `json:"trusted_usb,omitempty"`
+	ExtSourceSecret   string              `json:"ext_source_secret,omitempty"`
+	CloudDriveEnabled *bool               `json:"cloud_drive_enabled,omitempty"`
+	EmbyEnabled       *bool               `json:"emby_enabled,omitempty"`
+	CloudDrives       []CloudDrivePayload `json:"cloud_drives,omitempty"`
+	EmbyServers       []EmbyServerPayload `json:"emby_servers,omitempty"`
+	TrustedUSB        bool                `json:"trusted_usb,omitempty"`
 }
 
 type ItemResult struct {
@@ -55,10 +59,20 @@ type Results struct {
 	Spatial        ItemResult  `json:"spatial"`
 	Bilibili       ItemResult  `json:"bilibili"`
 	ExternalSource *ItemResult `json:"external_source,omitempty"`
+	CloudDrive     *ItemResult `json:"cloud_drive,omitempty"`
+	Emby           *ItemResult `json:"emby,omitempty"`
 }
 
 func (r Results) ExternalFailed() bool {
 	return r.ExternalSource != nil && r.ExternalSource.Failed()
+}
+
+func (r Results) CloudDriveFailed() bool {
+	return r.CloudDrive != nil && r.CloudDrive.Failed()
+}
+
+func (r Results) EmbyFailed() bool {
+	return r.Emby != nil && r.Emby.Failed()
 }
 
 // AckResult retains the v1 flags only for explicit legacy confirmations.
@@ -80,8 +94,10 @@ type AckResult struct {
 type PairingSession struct {
 	SessionID string
 	desktopID    string
-	requested    [3]bool
-	requestedExt bool
+	requested      [3]bool
+	requestedExt   bool
+	requestedCloud bool
+	requestedEmby  bool
 	Port      int
 	Code      string
 	DeepLink  string
@@ -116,11 +132,46 @@ func StartPairing(bindHost, advertiseHost string, payload ConfigPayload, ttl tim
 	if payload.ExtSourceOrigin == "" && payload.ExtSourceSecret != "" {
 		return nil, errors.New("缺少外部源地址")
 	}
+	if len(payload.CloudDrives) == 0 {
+		payload.CloudDrives = nil
+	} else if len(payload.CloudDrives) > MaxRemoteEntriesPerKind {
+		return nil, fmt.Errorf("网盘同步数量超过上限（最多 %d 项）", MaxRemoteEntriesPerKind)
+	} else {
+		for i, d := range payload.CloudDrives {
+			clean, err := ValidateCloudDrivePayload(d)
+			if err != nil {
+				return nil, fmt.Errorf("网盘条目 #%d 无效：%w", i+1, err)
+			}
+			payload.CloudDrives[i] = clean
+		}
+	}
+	if len(payload.EmbyServers) == 0 {
+		payload.EmbyServers = nil
+	} else if len(payload.EmbyServers) > MaxRemoteEntriesPerKind {
+		return nil, fmt.Errorf("Emby 服务器同步数量超过上限（最多 %d 项）", MaxRemoteEntriesPerKind)
+	} else {
+		for i, s := range payload.EmbyServers {
+			clean, err := ValidateEmbyServerPayload(s)
+			if err != nil {
+				return nil, fmt.Errorf("Emby 条目 #%d 无效：%w", i+1, err)
+			}
+			payload.EmbyServers[i] = clean
+		}
+	}
+	reqCloud := len(payload.CloudDrives) > 0 || payload.CloudDriveEnabled != nil
+	reqEmby := len(payload.EmbyServers) > 0 || payload.EmbyEnabled != nil
 	var id [16]byte
 	rand.Read(id[:])
 	payload.SessionID = hex.EncodeToString(id[:])
-	if payload.AvmOrigin == "" && payload.SpatialOrigin == "" && payload.BilibiliCookie == "" && payload.ExtSourceOrigin == "" {
-		return nil, errors.New("请至少勾选一项同步内容（B 站、电脑连接、PC 3D 转换或外部媒体源）")
+	if payload.AvmOrigin == "" && payload.SpatialOrigin == "" && payload.BilibiliCookie == "" && payload.ExtSourceOrigin == "" && !reqCloud && !reqEmby {
+		return nil, errors.New("请至少勾选一项同步内容（B 站、电脑连接、PC 3D 转换、外部媒体源、网盘或 Emby）")
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if !FitsPairingPayloadLimit(encoded) {
+		return nil, errors.New("本次同步数据包超过 64 KB 上限，请减少勾选条目或分批同步")
 	}
 
 	tokBytes := make([]byte, 24)
@@ -142,8 +193,10 @@ func StartPairing(bindHost, advertiseHost string, payload ConfigPayload, ttl tim
 	s := &PairingSession{
 		SessionID: payload.SessionID,
 		desktopID: payload.DesktopID,
-		requested:    [3]bool{payload.AvmOrigin != "", payload.SpatialOrigin != "", payload.BilibiliCookie != ""},
-		requestedExt: payload.ExtSourceOrigin != "",
+		requested:      [3]bool{payload.AvmOrigin != "", payload.SpatialOrigin != "", payload.BilibiliCookie != ""},
+		requestedExt:   payload.ExtSourceOrigin != "",
+		requestedCloud: reqCloud,
+		requestedEmby:  reqEmby,
 		Port:      port,
 		Code:      code,
 		DeepLink:  deepLink,
@@ -291,6 +344,26 @@ func (s *PairingSession) validate(raw []byte) AckResult {
 	} else if a.Results.ExternalSource != nil && a.Results.ExternalSource.Requested {
 		return bad
 	}
+	if s.requestedCloud {
+		if a.Results.CloudDrive == nil || !a.Results.CloudDrive.Requested {
+			a.Results.CloudDrive = &ItemResult{Requested: true, Message: "头显版本过旧，未返回网盘回执，请升级头显 APK"}
+			failed = true
+		} else {
+			failed = failed || a.Results.CloudDrive.Failed()
+		}
+	} else if a.Results.CloudDrive != nil && a.Results.CloudDrive.Requested {
+		return bad
+	}
+	if s.requestedEmby {
+		if a.Results.Emby == nil || !a.Results.Emby.Requested {
+			a.Results.Emby = &ItemResult{Requested: true, Message: "头显版本过旧，未返回 Emby 回执，请升级头显 APK"}
+			failed = true
+		} else {
+			failed = failed || a.Results.Emby.Failed()
+		}
+	} else if a.Results.Emby != nil && a.Results.Emby.Requested {
+		return bad
+	}
 	if failed {
 		a.Status = "partial"
 		a.OK = false
@@ -311,6 +384,10 @@ func (s *PairingSession) finish(a AckResult) bool {
 	expired := !time.Now().Before(s.ExpiresAt)
 	if expired {
 		a = s.failure("unconfirmed")
+	}
+	if a.Status == "unconfirmed" && s.consumed && (s.requestedCloud || s.requestedEmby) &&
+		!s.requested[0] && !s.requested[1] && !s.requested[2] && !s.requestedExt {
+		a.Message = "头显已拉取配置但未返回回执，可能为旧版 APK 未识别网盘/Emby 同步，请升级头显 APK"
 	}
 	s.ack = a
 	s.payload = nil

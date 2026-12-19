@@ -483,3 +483,51 @@ def test_photo_thumbnail_cache_hits_and_respects_revocation(clients, tmp_path, m
     assert not folders._thumb_cache
     assert remote.get(url, params=params).status_code == 404
 
+
+def test_pc_video_folder_thumb_sidecar_shell_cache_and_revocation(clients, tmp_path, monkeypatch):
+    from app import folders
+
+    local, remote = clients
+    root = tmp_path / "videos"
+    root.mkdir()
+    vid1 = root / "movie.mp4"
+    vid1.write_bytes(b"fake-mp4-data")
+    Image.new("RGB", (640, 360), "blue").save(root / "movie.jpg")
+
+    vid2 = root / "shell_only.mp4"
+    vid2.write_bytes(b"fake-mp4-data-2")
+    shell_jpg = io.BytesIO()
+    Image.new("RGB", (320, 180), "red").save(shell_jpg, "JPEG")
+    shell_bytes = shell_jpg.getvalue()
+    shell_calls = 0
+
+    def fake_shell(path, max_edge=480):
+        nonlocal shell_calls
+        shell_calls += 1
+        return shell_bytes if path.name == "shell_only.mp4" else None
+
+    monkeypatch.setattr(folders.win_shell_thumb, "extract_shell_thumbnail", fake_shell)
+    monkeypatch.setattr(folders, "_ffmpeg_video_thumb", lambda *a, **kw: None)
+
+    replace(local, PC, [root]).raise_for_status()
+    node, = listing(remote)["entries"]
+    page = listing(remote, node)
+    by_name = {e["name"]: e for e in page["entries"]}
+    lib = page["library_id"]
+
+    # 1. Exact sidecar image wins without touching shell/ffmpeg.
+    r1 = remote.get(f"/api/quest/folder-thumb/{by_name['movie.mp4']['file_id']}", params={"library": lib})
+    assert r1.status_code == 200 and r1.content[:2] == b"\xff\xd8" and shell_calls == 0
+
+    # 2. Windows shell thumbnail fallback hits once, then serves from cache.
+    u2 = f"/api/quest/folder-thumb/{by_name['shell_only.mp4']['file_id']}"
+    r2 = remote.get(u2, params={"library": lib})
+    r3 = remote.get(u2, params={"library": lib})
+    assert r2.status_code == 200 and r2.content == shell_bytes and r3.content == shell_bytes and shell_calls == 1
+
+    # 3. Wrong library_id or unshared root immediately returns 404.
+    assert remote.get(u2, params={"library": "wrong-lib"}).status_code == 404
+    replace(local, PC, []).raise_for_status()
+    assert remote.get(u2, params={"library": lib}).status_code == 404
+
+

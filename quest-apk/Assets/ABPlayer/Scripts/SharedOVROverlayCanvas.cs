@@ -449,7 +449,7 @@ namespace ABPlayer
                 return;
             }
             if (!EnsureResources()) { HideLayer(); return; }
-            if (FixedVenueAdapter.ProtectUI && !checkedVenueShader && holeMaterial)
+            if (VirtualEnvironmentManager.ProtectUIFromScenery && !checkedVenueShader && holeMaterial)
                 CreateVenueMaterials();
             bool poseChanged = PositionLayer();
             ParkVisuals();
@@ -871,8 +871,8 @@ namespace ABPlayer
             hole.enabled = false;
         }
 
-        // Only the fixed rooms own foreground scenery close enough to intersect
-        // the UI. Keep the SDK material intact for free placement and panorama.
+        // Ignore scenery depth for both the compositor cutout and the direct fallback.
+        // Keep the SDK material for passthrough, room windows and panorama.
         private void CreateVenueMaterials()
         {
             checkedVenueShader = true;
@@ -891,7 +891,7 @@ namespace ABPlayer
         private bool ActivateEyeSurface(bool submitted)
         {
             if (!hole || (submitted && overlay.currentOverlayType != OVROverlay.OverlayType.Underlay)) return false;
-            hole.sharedMaterial = FixedVenueAdapter.ProtectUI && venueHole
+            hole.sharedMaterial = VirtualEnvironmentManager.ProtectUIFromScenery && venueHole
                 ? (submitted ? venueHole : venueFallback)
                 : (submitted ? holeMaterial : fallbackMaterial);
             hole.enabled = true;

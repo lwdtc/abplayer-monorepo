@@ -6,7 +6,7 @@ using UnityEngine.Events;
 using TMPro;
 namespace ABPlayer.Interaction
 {
-    public class InputDetector : UnityEngine.MonoBehaviour
+    public partial class InputDetector : UnityEngine.MonoBehaviour
     {
         public UnityEngine.Events.UnityEvent OnControllerScrollRight;
         public UnityEngine.Events.UnityEvent OnControllerScrollLeft;
@@ -103,6 +103,7 @@ namespace ABPlayer.Interaction
             }
             OnControllerBButtonPressed?.Invoke();
             var home = ABPlayer.CatalogHomeView.Instance;
+            if (isFeed && home && home.Drawer && home.Drawer.CommentsOpen && home.Drawer.DismissStep()) return;
             if (!isFeed && home != null && home.IsPhotoOpen && playbackBar && playbackBar.CloseAdjustment()) return;
             if (!isFeed && home != null && home.CloseTopOverlay()) return;
             if (!isFeed && ABPlayer.SettingsPanelView.Instance != null && ABPlayer.SettingsPanelView.Instance.DismissModal()) return;
@@ -236,6 +237,7 @@ namespace ABPlayer.Interaction
             if (common == null) return;
             SampleGesture(ref leftGesture, true, common.leftHand, common.leftController, common.leftHandRayInteractor, common.leftControllerRayInteractor);
             SampleGesture(ref rightGesture, false, common.rightHand, common.rightController, common.rightHandRayInteractor, common.rightControllerRayInteractor);
+            SampleBackWave(common, vm, isFeed);
         }
 
         private static bool IsFaceButtonHeld(CommonData common)
@@ -690,6 +692,14 @@ namespace ABPlayer.Interaction
             var common = CommonData.Instance;
             var home = ABPlayer.CatalogHomeView.Instance;
             bool isPhoto = !isFeed && home != null && home.IsPhotoOpen;
+            if (isFeed && home && home.Drawer && home.Drawer.CommentsOpen)
+            {
+                if (y > ScrollViewJoystickController.Deadzone && !CommonData.IsPanelGrabActive && !suspended)
+                    home.Drawer.ScrollComments(-stick.y * 1350f * Mathf.Min(Time.unscaledDeltaTime, 1f / 30f));
+                waitForStickRelease = true;
+                heldDirection = Vector2Int.zero;
+                return;
+            }
             bool sliderActive = CommonData.GetVideoProgressController()?.isDraggingSlider == true ||
                                 CommonData.GetPanoModeController()?.isDraggingSlider == true;
             bool blockedByUi = (!isFeed && !isPhoto) || suspended || CommonData.IsPanelGrabActive || sliderActive ||
@@ -772,7 +782,7 @@ namespace ABPlayer.Interaction
             {
                 if (first) (direction.x > 0 ? OnControllerScrollRight : OnControllerScrollLeft)?.Invoke();
                 ABPlayer.Haptics.Tick();
-                player.StepSeekSeconds(direction.x * seekStepSeconds);
+                player.StepSeekSeconds(direction.x * SeekStep(first, x));
             }
             else
             {
@@ -783,6 +793,7 @@ namespace ABPlayer.Interaction
 
         private void CancelInputs()
         {
+            leftWave = rightWave = default;
             if (owner != Source.None) GestureCancelled?.Invoke();
             owner = Source.None;
             ActiveGestureRay = null;

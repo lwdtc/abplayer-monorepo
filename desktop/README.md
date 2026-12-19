@@ -17,7 +17,7 @@ ABPlayer 桌面管理端使用 `github.com/egoist/mygo` 构建。首次运行时
 - 桌面退出仅停止自身托管的子进程。外部服务只读显示，手动停止须核对程序名、PID 和端口并再次确认。退出账号会清除本机凭据和正在托管的 Spatial 登录态。服务离线时，启动托管服务后可再次点击清除。
 - 开发构建自动探测仓库的 `services/avm`、`services/spatial` 和 `quest-apk`。分发 EXE 默认将内嵌服务释放到数据根目录的 `services`，可在高级设置指定其他源码目录。APK 和内嵌 AVM 使用[正式更新清单](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/latest.json)。
 - 分发版默认使用随包 ADB，显式配置的 `adb_path` 优先。首次连接 Quest 或 PICO Space Pro 时需开启开发者模式并允许 USB 调试。多台头显同时连接时，在「头显」页选择安装与同步设备。
-- Quest 可使用在线更新。PICO Space Pro 使用本地包，可将 `ABPlayer-PICO.apk` 放在桌面端 EXE 旁，或手动选择 PICO 安装包。桌面端会检查 APK 的平台，拒绝跨平台安装。
+- 将主程序 APK 放在桌面端 EXE 旁，允许 USB 调试后，在首次引导的「连接头显」页点「继续」。正式桌面端会按包内信息区分 Quest 和 PICO，跳过插件，自动安装签名匹配、版本号最高的适用主程序。已安装同版或更高版本时跳过。文件可以改名，也识别 `.apk.1`、`.apk.2` 和 `.1`。没有匹配包时，Quest 可在线下载，PICO 需手动选包。媒体源插件请在完成引导后到「头显」点「装插件包」。
 - 内置 AVM 环境导入依赖失败时会从 EXE 离线重装。仍失败则备份并重建 `venvs\avm`，重建失败时尝试还原。确认共享服务正常后，可将 `venvs\avm-repair-*.bak` 移入回收站。片库保存在单独的 `avm` 目录。
 - 数据根目录取 `ABPLAYER_DATA_DIR` 或 `%LOCALAPPDATA%\ABPlayer`。配置与凭据存于 `config`，便携运行环境存于 `runtime` 和 `venvs`，业务数据分别存于 `avm` 和 `spatial`。桌面启动时只准备 AVM 片匣环境，启动 PC 3D 转换或下载 3D 模型时才准备 Spatial 环境。各自校验 `requirements.txt` 的 SHA-256、Python 3.11 和实际依赖导入。
 - 首屏或设置中可分别选择模型与 3D 缓存所在的磁盘或文件夹，文件写入所选目录下的 `ABPlayer\models` 和 `ABPlayer\cache`。旧文件保留原位。环境变量 `SPATIAL_MODELS_DIR` 和 `SPATIAL_CACHE_DIR` 优先，指向实际目录。运行服务和下载模型时位置锁定。

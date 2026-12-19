@@ -78,7 +78,7 @@ func TestSpaceProInstallGuide(t *testing.T) {
 	a.onboard.step = obHeadset
 	a.devices = []adb.Device{swanDevice()}
 	a.releaseInfo = &apk.ReleaseInfo{TagName: "Quest-release", APKAsset: &apk.ReleaseAsset{VersionCode: 24}}
-	a.localAPK = &apk.LocalAPK{Name: "ABPlayer-Release.apk", Adjacent: true}
+	a.localAPKs.Quest = []apk.LocalAPK{{Name: "ABPlayer-Release.apk", Adjacent: true}}
 	screen := ui.NewTester(a.View(), 820, 540)
 	if !screen.HasText("PICO Space Pro 已授权") || screen.HasText("B3110") {
 		t.Fatal(screen.Texts())
@@ -88,7 +88,7 @@ func TestSpaceProInstallGuide(t *testing.T) {
 		screen.HasText("ABPlayer-Release.apk") || screen.HasText("在线下载") || screen.HasText("安装同目录包") {
 		t.Fatal(screen.Texts())
 	}
-	a.localAPK = nil
+	a.localAPKs.Quest = nil
 	a.autoInstallAPK() // a release lookup completed after the user selected PICO
 	a.DownloadAndInstallReleaseAPK()
 	if a.apkBusy || a.onboard.installTried || !strings.Contains(a.notice, "PICO") {
@@ -99,7 +99,7 @@ func TestSpaceProInstallGuide(t *testing.T) {
 		t.Fatal("continued with no installed package")
 	}
 	a.devices[0].Installed, a.devices[0].AppCode = true, 24
-	a.picoAPK = &apk.LocalAPK{Name: "ABPlayer-PICO.apk", Adjacent: true}
+	a.localAPKs.Pico = []apk.LocalAPK{{Name: "ABPlayer-PICO.apk", Adjacent: true}}
 	a.releaseLoading = true
 	screen.Frame()
 	if !page().primaryOK || !screen.HasText("安装同目录包") || !screen.HasText("ABPlayer-PICO.apk") ||
@@ -128,8 +128,8 @@ func TestHeadsetPageSwitchesLocalAPKAndKeepsDesktopUpdates(t *testing.T) {
 	a.desktopVersionCode = 1
 	a.releaseInfo = &apk.ReleaseInfo{TagName: "Quest-release", APKAsset: &apk.ReleaseAsset{VersionCode: 12},
 		DesktopAsset: &apk.ReleaseAsset{Version: "2", VersionCode: 2}, HTMLURL: "https://example.invalid/"}
-	a.picoAPK = &apk.LocalAPK{Name: "ABPlayer-PICO.apk", Adjacent: true}
-	a.localAPK = &apk.LocalAPK{Name: "ABPlayer-Release.apk", Adjacent: true}
+	a.localAPKs.Pico = []apk.LocalAPK{{Name: "ABPlayer-PICO.apk", Adjacent: true}}
+	a.localAPKs.Quest = []apk.LocalAPK{{Name: "ABPlayer-Release.apk", Adjacent: true}}
 	screen := ui.NewTester(a.View(), 960, 650)
 	if !screen.HasText("PICO Space Pro") || !screen.HasText("ABPlayer-PICO.apk") || !screen.HasText("选包安装") ||
 		screen.HasText("GH 更新") || screen.HasText("Quest-release") || !screen.HasText("前往 GitHub") ||

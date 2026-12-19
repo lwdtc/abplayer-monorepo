@@ -3,11 +3,13 @@ package uiapp
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"ab-player-desktop/internal/adb"
@@ -55,7 +57,7 @@ func TestGuideDefaultsAndReleaseSelection(t *testing.T) {
 		t.Fatal(welcome.Texts())
 	}
 	a.onboard.step = obInstall
-	a.localAPK = &apk.LocalAPK{Path: "previous.apk", Name: "previous.apk"}
+	a.localAPKs.Quest = []apk.LocalAPK{{Path: "previous.apk", Name: "previous.apk"}}
 	a.autoInstallAPK()
 	screen := ui.NewTester(a.View(), 820, 540)
 	if a.apkBusy || a.onboard.installTried || screen.HasText("最新版本已安装") ||
@@ -79,9 +81,9 @@ func TestGuideShowsAdjacentSiblingAPKOneClickInstall(t *testing.T) {
 	a.devices[0].Installed = false
 	a.onboard.step = obInstall
 	a.releaseLoading = true // simulating slow/unreachable GitHub on a no-proxy PC
-	a.localAPK = &apk.LocalAPK{Path: `D:\ABPlayer\ABPlayer-Release.apk`, Name: "ABPlayer-Release.apk", Size: 120 << 20, Adjacent: true}
+	a.localAPKs.Quest = []apk.LocalAPK{{Path: `D:\ABPlayer\ABPlayer-Release.apk`, Name: "ABPlayer-Release.apk", Size: 120 << 20, Adjacent: true}}
 	screen := ui.NewTester(a.View(), 820, 540)
-	if !screen.HasText("已发现同目录安装包：ABPlayer-Release.apk") || !screen.HasText("安装同目录包") || !screen.HasText("选择安装包") {
+	if !screen.HasText("同目录 · Quest") || !screen.HasText("ABPlayer-Release.apk") || !screen.HasText("安装同目录包") || !screen.HasText("选择安装包") {
 		t.Fatalf("adjacent sibling APK should be offered immediately: %v", screen.Texts())
 	}
 	if a.onboardPageFor(nil, Palette{}, a.onboardSnapshot()).primaryOK {
@@ -96,17 +98,84 @@ func TestGuideShowsAdjacentSiblingAPKOneClickInstall(t *testing.T) {
 
 func TestGuidePrefersAdjacentAPKOverUnattendedGitHubDownload(t *testing.T) {
 	a := guideWithQuest(t)
+	a.apkUpdater = &apk.Updater{} // developer build, no release pin
 	a.devices[0].Installed = false
 	a.onboard.step = obInstall
-	a.localAPK = &apk.LocalAPK{Path: `D:\ABPlayer\ABPlayer-Release.apk`, Name: "ABPlayer-Release.apk", Size: 120 << 20, Adjacent: true}
+	a.localAPKs.Quest = []apk.LocalAPK{{Path: `D:\ABPlayer\ABPlayer-Release.apk`, Name: "ABPlayer-Release.apk", Size: 120 << 20, Adjacent: true}}
 	a.releaseInfo = &apk.ReleaseInfo{TagName: "v1.3.0", APKAsset: &apk.ReleaseAsset{Version: "1.3.0", VersionCode: 99, Name: "ABPlayer-Release.apk"}}
 	a.autoInstallAPK()
 	if a.apkBusy || a.onboard.installTried {
 		t.Fatal("adjacent sibling APK must prevent unattended 30-minute GitHub download")
 	}
 	screen := ui.NewTester(a.View(), 820, 540)
-	if !screen.HasText("已发现同目录安装包：ABPlayer-Release.apk") || !screen.HasText("安装同目录包") || !screen.HasText("在线下载") {
+	if !screen.HasText("同目录 · Quest") || !screen.HasText("ABPlayer-Release.apk") || !screen.HasText("安装同目录包") || !screen.HasText("在线下载") {
 		t.Fatalf("expected offline sibling install plus optional online button: %v", screen.Texts())
+	}
+}
+
+func TestGuideLocalPackageStandalone(t *testing.T) {
+	for _, pico := range []bool{false, true} {
+		a := guideWithQuest(t)
+		a.onboard.step = obInstall
+		local := []apk.LocalAPK{{Name: "下载 (1).apk.1", Version: "1.2.5+31", VersionCode: 31, Adjacent: true}}
+		if pico {
+			a.devices[0] = swanDevice()
+			a.onboard.serial = a.devices[0].Serial
+			a.settings.TargetDeviceSerial = a.onboard.serial
+			a.onboard.pico = true
+			a.localAPKs.Pico = local
+		} else {
+			a.localAPKs.Quest = local
+		}
+		a.releaseLoading = true
+		a.devices[0].Installed, a.devices[0].AppCode = true, 32
+		a.autoInstallAPK()
+		screen := ui.NewTester(a.View(), 820, 540)
+		if a.apkBusy || a.onboard.installTried || !screen.HasText("无需重复安装") ||
+			!a.onboardPageFor(nil, Palette{}, a.onboardSnapshot()).primaryOK {
+			t.Fatal("already newer, should continue without GitHub", screen.Texts())
+		}
+		a.devices[0].AppCode = 31
+		a.autoInstallAPK()
+		if a.apkBusy || a.onboard.installTried {
+			t.Fatal("reinstalled the same version")
+		}
+		a.devices[0].Installed, a.devices[0].AppCode = false, 0
+		a.localAPKs = apk.LocalAPKs{HasPlugin: true}
+		a.releaseLoading = false
+		screen.Frame()
+		if !screen.HasText("已跳过媒体源插件") || !screen.HasText("装插件包") || !screen.HasText("选择安装包") || screen.HasText("安装同目录包") {
+			t.Fatal("plugin-only folder gave no guidance", screen.Texts())
+		}
+	}
+}
+
+func TestManualPickerBlocksLateRelease(t *testing.T) {
+	a := guideWithQuest(t)
+	a.onboard.step = obInstall
+	a.devices[0].Installed = false
+	a.releaseLoading = true
+	picked := make(chan struct{})
+	a.openDialog = func(opts mygo.OpenDialogOptions) ([]string, error) {
+		defer close(picked)
+		if len(opts.Filters) == 0 || !slices.Contains(opts.Filters[0].Extensions, "1") {
+			t.Error("numbered APKs are hidden in picker")
+		}
+		return nil, nil
+	}
+	screen := ui.NewTester(a.View(), 820, 540)
+	click(t, screen, "选择安装包")
+	select {
+	case <-picked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("picker did not open")
+	}
+	a.releaseLoading = false
+	a.releaseInfo = &apk.ReleaseInfo{APKAsset: &apk.ReleaseAsset{VersionCode: 31}}
+	a.autoInstallAPK()
+	screen.Frame()
+	if a.apkBusy || !screen.HasText("选择安装包") || !screen.HasText("在线下载") {
+		t.Fatal("lookup overrode explicit local choice", screen.Texts())
 	}
 }
 

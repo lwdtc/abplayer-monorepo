@@ -113,6 +113,7 @@ func (a *App) goOnboard(to onboardStep) {
 	needRelease := a.releaseInfo == nil && !a.releaseLoading
 	if to == obInstall && !a.apkBusy {
 		a.onboard.installTried = false
+		a.apkLocalSource = nil
 		a.apkLastResult = ""
 		a.apkProgress = 0
 	}
@@ -157,17 +158,27 @@ func apkCurrent(dev *adb.Device, rel *apk.ReleaseInfo) bool {
 	return dev != nil && !dev.IsPico() && dev.Installed && rel != nil && rel.APKAsset != nil && !rel.NewerThan(dev.AppCode)
 }
 
-// Only the verified release is eligible for unattended installation. An
-// explicitly picked local APK is a one-time choice, not future consent.
-// When a sibling release APK sits beside the desktop executable, never kick off
-// an unattended GitHub download that would lock out the offline one-click install.
+// Entering the guide's install step is the trigger, not plugging in a headset.
+// An adjacent release takes priority over GitHub, even during a slow lookup.
 func (a *App) autoInstallAPK() {
 	a.mu.Lock()
 	dev := a.primaryDeviceLocked()
 	rel := a.releaseInfo
-	adjacentAPK := a.localAPK != nil && a.localAPK.Adjacent
-	if !a.onboardingActiveLocked() || a.onboard.step != obInstall || a.onboard.manualAPK || adjacentAPK || a.onboard.pico || !a.onboard.matchesHeadset(dev) ||
-		a.onboard.installTried || a.apkBusy || a.pushBusy || apkCurrent(dev, rel) || rel == nil || rel.APKAsset == nil {
+	if !a.onboardingActiveLocked() || a.onboard.step != obInstall || a.onboard.manualAPK ||
+		!a.onboard.matchesHeadset(dev) || a.onboard.installTried || a.apkBusy || a.pushBusy || a.extPluginBusy {
+		a.mu.Unlock()
+		return
+	}
+	candidates := a.localAPKs.For(dev.IsPico())
+	if len(candidates) > 0 && candidates[0].Adjacent {
+		if a.apkUpdater.HasReleasePin() && (!dev.Installed || dev.AppCode > 0 && dev.AppCode < candidates[0].VersionCode) {
+			a.startLocalAPKLocked(*dev, "", false, candidates)
+		}
+		a.mu.Unlock()
+		a.invalidate()
+		return
+	}
+	if dev.IsPico() || apkCurrent(dev, rel) || rel == nil || rel.APKAsset == nil {
 		a.mu.Unlock()
 		return
 	}
@@ -803,21 +814,32 @@ func (a *App) onboardPageFor(c *ui.Context, pal Palette, v onboardView) onboardP
 
 	case obInstall:
 		p.icon, p.title = iconApk, "安装 ABPlayer"
-		p.desc = "正在将 ABPlayer 自动安装到头显，完成前请保持数据线连接。"
+		p.desc = "同目录没有匹配的 Quest 主程序，将尝试从 GitHub 获取。也可手动选择安装包。"
 		connected := v.st.matchesHeadset(v.dev)
-		adjacentAPK := v.localAPK != nil && v.localAPK.Adjacent
-		localOnly := v.st.manualAPK || v.pico
-		if v.pico {
-			p.desc = "请选择 PICO Space Pro 专用 APK，安装时请保持数据线连接。"
-			if connected && v.dev.Installed {
-				p.desc = "头显上已有 ABPlayer，请确认是 PICO 版。签名一致时可覆盖安装相同版本。"
-			}
-		} else if v.st.manualAPK {
-			p.desc = "请选择与桌面端配套的 APK，安装时请保持数据线连接。"
-		} else if adjacentAPK {
-			p.desc = "已检测到同目录配套安装包，可直接一键安装到头显，无需联网。"
+		local := v.localAPK
+		if v.installedFrom != nil {
+			local = v.installedFrom
 		}
-		canReuse := !v.st.manualAPK && !v.relLoading && (!v.pico || v.apkResult == "")
+		adjacentAPK := local != nil && local.Adjacent
+		localOnly := v.st.manualAPK || v.pico
+		platform := "Quest"
+		if v.pico {
+			platform = "PICO"
+			p.desc = "请选择 PICO Space Pro 主程序，或把 APK 放在桌面端同一目录。"
+		}
+		switch {
+		case v.apkBusy:
+			p.desc = "正在为 " + platform + " 安装 ABPlayer，请保持数据线连接。"
+		case v.apkResult != "" && v.apkProgress < 1:
+			p.desc = "请选择适用于 " + platform + " 的 ABPlayer 主程序。"
+		case v.st.manualAPK:
+			p.desc = "请选择 " + platform + " 主程序。媒体源插件请在完成引导后单独安装。"
+		case adjacentAPK:
+			p.desc = "已按头显类型识别同目录的 " + platform + " 主程序，无需联网。"
+		case connected && v.dev.Installed:
+			p.desc = "头显上已有 ABPlayer，可以继续或手动选择安装包。"
+		}
+		canReuse := !v.st.manualAPK && (adjacentAPK || !v.relLoading) && (!v.pico || v.apkResult == "")
 		p.primaryOK = connected && v.dev.Installed && !v.apkBusy && (v.apkProgress == 1 || canReuse)
 		p.onPrimary = next(obLibrary)
 		p.content = func() {
@@ -825,51 +847,54 @@ func (a *App) onboardPageFor(c *ui.Context, pal Palette, v onboardView) onboardP
 				checkRow(c, "ob-inst-nodev", pal, checkWarn, "头显已断开", "请重新连接数据线，或返回上一步", nil)
 				return
 			}
-			current := !localOnly && apkCurrent(v.dev, v.rel)
+			current := !localOnly && apkCurrent(v.dev, v.rel) && (!adjacentAPK || local.VersionCode <= v.dev.AppCode)
+			localCurrent := adjacentAPK && !v.st.manualAPK && v.dev.Installed && local.VersionCode > 0 && local.VersionCode <= v.dev.AppCode
+			srcTitle := "获取安装包"
 			src, srcText := checkWarn, "未能查询最新版本，可重试或手动选择安装包"
 			switch {
-			case localOnly && adjacentAPK:
-				src, srcText = checkDone, fmt.Sprintf("已发现同目录安装包：%s (%s)", v.localAPK.Name, humanBytes(v.localAPK.Size))
+			case adjacentAPK:
+				srcTitle = "同目录 · " + platform + " " + local.Version
+				src, srcText = checkDone, local.Name
 			case v.pico:
-				src, srcText = checkIdle, "请选择 ABPlayer-PICO.apk"
+				src, srcText = checkIdle, "请选择 PICO 主程序 APK"
 			case v.st.manualAPK:
 				src, srcText = checkIdle, "手动选择本地 APK"
 			case current:
 				src, srcText = checkDone, "头显已是最新版本"
-			case adjacentAPK && v.rel != nil && v.rel.APKAsset != nil:
-				src, srcText = checkDone, fmt.Sprintf("已发现同目录安装包：%s (%s) · 在线最新 %s", v.localAPK.Name, humanBytes(v.localAPK.Size), v.rel.TagName)
-			case adjacentAPK && v.relLoading:
-				src, srcText = checkDone, fmt.Sprintf("已发现同目录安装包：%s (%s)，可直接安装无需等待 GitHub", v.localAPK.Name, humanBytes(v.localAPK.Size))
-			case adjacentAPK:
-				src, srcText = checkDone, fmt.Sprintf("未连上 GitHub，已发现同目录安装包：%s (%s)", v.localAPK.Name, humanBytes(v.localAPK.Size))
 			case v.rel != nil && v.rel.APKAsset != nil:
-				src, srcText = checkDone, "最新版本 "+v.rel.TagName
+				src, srcText = checkDone, "GitHub 提供 Quest 版本 "+v.rel.TagName
 			case v.relLoading:
 				src, srcText = checkBusy, "正在查找最新版本…"
 			}
-			checkRow(c, "ob-inst-src", pal, src, "获取安装包", srcText, func() {
-				if adjacentAPK && !current && pillButton(c, "ob-inst-adjacent", pal, iconApk, "安装同目录包", true, v.apkBusy) {
-					a.installLocalAPK(v.localAPK.Path, v.dev, false)
+			if !adjacentAPK && !current && v.localHint != "" && v.apkResult != adb.ErrProviderAPK.Error() {
+				srcText = v.localHint + " " + srcText
+			}
+			checkRow(c, "ob-inst-src", pal, src, srcTitle, srcText, func() {
+				if adjacentAPK && !current && !localCurrent && !v.apkBusy && v.apkProgress != 1 && pillButton(c, "ob-inst-adjacent", pal, iconApk, "安装同目录包", true, false) {
+					a.installLocalAPK(local.Path, v.dev, false)
 				}
-				if adjacentAPK && !localOnly && !current && v.rel != nil && v.rel.APKAsset != nil && pillButton(c, "ob-inst-online", pal, iconCloud, "在线下载", false, v.apkBusy) {
+				offerDownload := adjacentAPK || (v.st.installTried && v.apkResult == "")
+				if offerDownload && !localOnly && !v.apkBusy && v.rel != nil && v.rel.APKAsset != nil && !apkCurrent(v.dev, v.rel) && pillButton(c, "ob-inst-online", pal, iconCloud, "在线下载", false, false) {
 					a.downloadAndInstallReleaseAPK(v.dev.Serial)
 				}
-				if !localOnly && (v.rel == nil || v.rel.APKAsset == nil) && !v.relLoading && pillButton(c, "ob-inst-lookup", pal, iconRefresh, "重试", false, v.apkBusy) {
+				if !localOnly && !adjacentAPK && (v.rel == nil || v.rel.APKAsset == nil) && !v.relLoading && pillButton(c, "ob-inst-lookup", pal, iconRefresh, "重试", false, v.apkBusy) {
 					a.retryOnboardInstall()
 				}
-				if (localOnly || adjacentAPK || v.rel == nil || v.rel.APKAsset == nil || v.apkResult != "" && !current) && pillButton(c, "ob-inst-pick", pal, iconFolder, "选择安装包", false, v.apkBusy) {
+				if pillButton(c, "ob-inst-pick", pal, iconFolder, "选择安装包", false, v.apkBusy) {
 					a.PickLocalAPKAndInstall()
 				}
 			})
 			inst, instText := checkIdle, "等待安装"
 			switch {
-			case current:
-				inst, instText = checkDone, fmt.Sprintf("已安装 %s", v.dev.AppVer)
 			case v.apkBusy:
 				inst, instText = checkBusy, v.apkStage
 			case v.apkResult != "" && v.apkProgress < 1:
 				inst, instText = checkWarn, v.apkResult
 			case v.apkProgress == 1 && v.dev.Installed:
+				inst, instText = checkDone, fmt.Sprintf("已安装 %s", v.dev.AppVer)
+			case localCurrent:
+				inst, instText = checkDone, "已安装 "+v.dev.AppVer+"，无需重复安装"
+			case current:
 				inst, instText = checkDone, fmt.Sprintf("已安装 %s", v.dev.AppVer)
 			case v.pico && !v.st.manualAPK && v.dev.Installed:
 				inst, instText = checkDone, fmt.Sprintf("已安装 %s，可直接继续", v.dev.AppVer)

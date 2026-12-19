@@ -84,6 +84,9 @@ namespace ABPlayer
             instance.activeDescriptor.usesRoomWindows;
         internal static bool RoomWindowsVisible => RoomWindowsRequested &&
             (instance.activeAdapter is not PelagicAdapter sea || sea.WindowsVisible);
+        // Free panels can cross floors or furniture just like fixed venue controls.
+        // A room without a scan still shows the full dome until its windows open.
+        public static bool ProtectUIFromScenery => IsVirtualEnvironmentEffectivelyVisible && !RoomWindowsVisible;
         internal static bool KeepPassthroughVisible => instance && !instance.hiddenForPano &&
             (RoomWindowsVisible || (instance.transition && instance.transition.NeedsPassthrough) ||
              (instance.targetDescriptor && (instance.targetDescriptor.isPassthrough ||

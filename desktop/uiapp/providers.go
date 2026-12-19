@@ -29,11 +29,9 @@ func (a *App) PickProviderAPKAndInstall() {
 	}
 	go func() {
 		paths, err := a.openDialog(mygo.OpenDialogOptions{
-			Parent: win,
-			Title:  "选择第三方媒体源插件 APK 安装到头显",
-			Filters: []mygo.FileFilter{
-				{Name: "Android 插件安装包", Extensions: []string{"apk"}},
-			},
+			Parent:  win,
+			Title:   "选择第三方媒体源插件 APK 安装到头显",
+			Filters: apkFileFilters(),
 		})
 		if err != nil {
 			a.setNotice("err", "选择插件安装包失败："+err.Error())

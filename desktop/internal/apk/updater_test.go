@@ -127,49 +127,6 @@ func TestSignedAPK(t *testing.T) {
 	}
 }
 
-func TestDiscoverLocalAPK(t *testing.T) {
-	dir := t.TempDir()
-	buildDir := filepath.Join(dir, "Build")
-	if err := os.MkdirAll(buildDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	apkFile := filepath.Join(buildDir, "ABPlayer.apk")
-	if err := os.WriteFile(apkFile, []byte("PK\x03\x04"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	found := DiscoverLocalAPK(dir, "")
-	if found == nil || found.Name != "ABPlayer.apk" || found.Size != 4 || found.Adjacent {
-		t.Fatalf("unexpected local APK discovery: %+v", found)
-	}
-
-	exeDir := t.TempDir()
-	sib := filepath.Join(exeDir, "ABPlayer-Release.apk")
-	if err := os.WriteFile(sib, []byte("PK\x03\x04release"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	oldPicked := filepath.Join(t.TempDir(), "old.apk")
-	if err := os.WriteFile(oldPicked, []byte("PK\x03\x04old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	foundSib := discoverLocalAPKIn(exeDir, dir, oldPicked)
-	if foundSib == nil || foundSib.Path != sib || foundSib.Name != "ABPlayer-Release.apk" || !foundSib.Adjacent {
-		t.Fatalf("expected sibling release APK to take priority: %+v", foundSib)
-	}
-	if discoverPicoAPKIn(exeDir) != nil {
-		t.Fatal("offered Quest sibling for PICO")
-	}
-	pico := filepath.Join(exeDir, "ABPlayer-PICO.apk")
-	if err := os.WriteFile(pico, []byte("pico"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got := discoverPicoAPKIn(exeDir); got == nil || !got.Adjacent || got.Path != pico {
-		t.Fatal("missing PICO sibling", got)
-	}
-	if got := discoverLocalAPKIn("", "", pico); got != nil {
-		t.Fatal("Quest reused a remembered PICO path", got)
-	}
-}
-
 func TestPicoManifestIsOptionalAndSeparate(t *testing.T) {
 	quest := ReleaseAsset{Name: "ABPlayer-Release.apk", Version: "1.2.5+31", VersionCode: 31, SHA256: strings.Repeat("a", 64)}
 	pico := ReleaseAsset{Name: "ABPlayer-PICO.apk", Version: "1.2.4+30", VersionCode: 30, SHA256: strings.Repeat("b", 64)}

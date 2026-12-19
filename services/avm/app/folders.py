@@ -6,6 +6,7 @@ import io
 import os
 import re
 import stat
+import subprocess
 import threading
 import uuid
 from collections import OrderedDict
@@ -15,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field, StrictBool
 
-from . import config, scraper
+from . import config, scraper, win_shell_thumb
 from .api import launch_reserved_scan
 from .db import db, library_id, query_one
 from .jobs import SCAN, SCRAPE
@@ -475,6 +476,117 @@ def photo(photo_id: int, library: str, thumb: bool = False):
         payload = out.getvalue()
         if thumb:
             _thumb_put(cache_key, payload)
+        return Response(payload, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
+
+def _encode_thumb_image(path: Path, max_edge: int = 480) -> bytes | None:
+    try:
+        with Image.open(path, formats=("JPEG", "PNG", "WEBP", "BMP")) as src:
+            if src.width * src.height > 64_000_000:
+                return None
+            src.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+            image = ImageOps.exif_transpose(src).convert("RGB")
+            out = io.BytesIO()
+            image.save(out, "JPEG", quality=82, subsampling=2)
+            return out.getvalue()
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def _sidecar_video_thumb(root: Path, video_path: Path, max_edge: int = 480) -> bytes | None:
+    stem = video_path.stem
+    parent = video_path.parent
+    for ext in (".jpg", ".jpeg", ".png", ".webp"):
+        cand = parent / f"{stem}{ext}"
+        if cand.is_file() and _safe_path(root, cand):
+            data = _encode_thumb_image(cand, max_edge)
+            if data:
+                return data
+    return None
+
+
+def _ffmpeg_video_thumb(video_path: Path, max_edge: int = 480) -> bytes | None:
+    ffmpeg = config.ffmpeg_path(config.load_config())
+    if not ffmpeg:
+        return None
+    for seek in ("3", "0"):
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg, "-hide_banner", "-loglevel", "error",
+                    "-ss", seek, "-i", str(video_path),
+                    "-frames:v", "1",
+                    "-vf", f"scale='min({max_edge},iw)':-2",
+                    "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4",
+                    "pipe:1",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=6,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout and proc.stdout[:2] == b"\xff\xd8":
+                return proc.stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return None
+
+
+def _folder_thumb_disk_path(video_path: Path, size: int, mtime_ns: int) -> Path:
+    digest = hashlib.sha1(f"{video_path}|{size}|{mtime_ns}".encode("utf-8", errors="surrogateescape")).hexdigest()
+    return config.COVER_DIR / "folder_thumbs" / f"{digest}.jpg"
+
+
+@router.get("/quest/folder-thumb/{file_id}")
+def folder_video_thumb(file_id: int, library: str):
+    """Return a 480px JPEG thumbnail for a shared PC folder video:
+    1) exact same-stem sidecar image, 2) Windows Explorer native Shell cache, 3) ffmpeg fallback.
+    """
+    if library != library_id() or not PC_BASE < file_id < 2**31:
+        raise HTTPException(404, "请刷新文件夹")
+    with db() as conn:
+        row = pc_file(conn, file_id)
+    root = Path(row["root"])
+    path = Path(row["path"])
+    size, mtime_ns = int(row["size"]), int(row["mtime_ns"])
+    cache_key = ("vthumb|" + library, file_id, str(path), size, mtime_ns)
+    cached = _thumb_get(cache_key)
+    if cached is not None:
+        return Response(cached, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
+    disk_path = _folder_thumb_disk_path(path, size, mtime_ns)
+    try:
+        if disk_path.is_file():
+            payload = disk_path.read_bytes()
+            if payload[:2] == b"\xff\xd8":
+                _thumb_put(cache_key, payload)
+                return Response(payload, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    except OSError:
+        pass
+
+    with _decoders:
+        # Re-verify share authorization and memory cache inside semaphore.
+        with db() as conn:
+            pc_file(conn, file_id)
+        cached = _thumb_get(cache_key)
+        if cached is not None:
+            return Response(cached, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
+        payload = (
+            _sidecar_video_thumb(root, path, 480)
+            or win_shell_thumb.extract_shell_thumbnail(path, 480)
+            or _ffmpeg_video_thumb(path, 480)
+        )
+        if not payload:
+            raise HTTPException(404, "暂无缩略图")
+        try:
+            disk_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = disk_path.with_suffix(".tmp")
+            tmp.write_bytes(payload)
+            os.replace(tmp, disk_path)
+        except OSError:
+            pass
+        _thumb_put(cache_key, payload)
         return Response(payload, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 

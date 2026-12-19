@@ -143,7 +143,13 @@ func TestHeadlessRenderTopDockTabs(t *testing.T) {
 		a.devices = append(a.devices, d)
 		a.settings.TargetDeviceSerial = d.Serial
 		a.onboard.serial, a.onboard.pico = d.Serial, true
-		a.picoAPK = &apk.LocalAPK{Name: "ABPlayer-PICO.apk", Adjacent: true, Size: 240 << 20}
+		a.localAPKs.Pico = []apk.LocalAPK{{Name: "ABPlayer-PICO.apk.1", Version: "1.2.5+31", VersionCode: 31, Adjacent: true, Size: 240 << 20}}
+	}
+	setupQuest := func(_ *testing.T, a *App) {
+		a.onboard.serial = a.devices[0].Serial
+		a.devices[0].Installed = false
+		a.releaseInfo.APKAsset.VersionCode = 31
+		a.localAPKs.Quest = []apk.LocalAPK{{Name: "ABPlayer-Release-quest (1).apk.1", Version: "1.2.5+31", VersionCode: 31, Adjacent: true, Size: 253 << 20}}
 	}
 	cases := []struct {
 		name     string
@@ -192,7 +198,14 @@ func TestHeadlessRenderTopDockTabs(t *testing.T) {
 			app.devices = nil
 		}},
 		{"02c_sync_pico", TabSync, false, -1, setupPico},
+		{"02d_sync_local", TabSync, false, -1, setupQuest},
 		{"guide_pico_install", TabSync, false, obInstall, setupPico},
+		{"guide_quest_install", TabSync, false, obInstall, setupQuest},
+		{"guide_plugin_only", TabSync, false, obInstall, func(t *testing.T, a *App) {
+			setupQuest(t, a)
+			a.localAPKs = apk.LocalAPKs{HasPlugin: true}
+			a.apkLastResult = adb.ErrProviderAPK.Error()
+		}},
 		{"03_topdock_3d", TabSpatial, false, -1, nil},
 		{"04_topdock_cache", TabCache, false, -1, nil},
 		{"05_topdock_settings", TabCache, true, -1, nil},

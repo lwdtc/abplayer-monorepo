@@ -44,7 +44,6 @@ namespace ABPlayer
         public static bool IsSeated => Current && Current.seated;
         internal static bool IsConcertSeat => IsSeated && Current.concert;
         internal static float ActiveScreenScale => IsSeated ? Current.screenScale : 1f;
-        internal static bool ProtectUI => Current && !Current.paused && Current.isActiveAndEnabled;
         public static Transform Screen => IsSeated ? Current.panel.transform : null;
 
         static readonly int Lighting = Shader.PropertyToID("_VenueLighting");

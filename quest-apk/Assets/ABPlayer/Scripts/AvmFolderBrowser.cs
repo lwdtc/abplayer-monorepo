@@ -49,6 +49,9 @@ namespace ABPlayer
             (stereo ? "/api/spatial/photos/" : "/api/quest/photos/") + item.PhotoId + "?library=" +
             CatalogTransport.Q(item.LibraryId);
 
+        public static string VideoThumbPath(CatalogMedia item) =>
+            "/api/quest/folder-thumb/" + item.FileId + "?library=" + CatalogTransport.Q(item.LibraryId);
+
         // Browse an adjacent page without changing the visible page on failure or cancellation.
         public AvmFolderBrowser Adjacent(int direction)
         {

@@ -297,6 +297,9 @@ func (a *App) renderSyncPickerModal(c *ui.Context, pal Palette) {
 	showExt := a.externalSourceConfiguredLocked()
 	extSt := a.externalSyncStatusLocked()
 	extName := strings.TrimSpace(a.settings.ExternalSource.Name)
+	showRemote := !a.settings.Staging()
+	cloudSt := a.cloudSyncStatusLocked()
+	embySt := a.embySyncStatusLocked()
 	a.mu.Unlock()
 
 	if !avmSt.ready {
@@ -310,6 +313,12 @@ func (a *App) renderSyncPickerModal(c *ui.Context, pal Palette) {
 	}
 	if !showExt || !extSt.ready {
 		pick.external = false
+	}
+	if !showRemote || !cloudSt.ready {
+		pick.cloud = false
+	}
+	if !showRemote || !embySt.ready {
+		pick.emby = false
 	}
 	questOn := dev != nil
 
@@ -414,9 +423,21 @@ func (a *App) renderSyncPickerModal(c *ui.Context, pal Palette) {
 							a.mu.Unlock()
 						})
 					}
+					if showRemote {
+						renderPickRow("sync-pick-cloud", "网盘连接与开关", &pick.cloud, cloudSt, func(v bool) {
+							a.mu.Lock()
+							a.syncPicker.cloud = v
+							a.mu.Unlock()
+						})
+						renderPickRow("sync-pick-emby", "Emby 服务器与开关", &pick.emby, embySt, func(v bool) {
+							a.mu.Lock()
+							a.syncPicker.emby = v
+							a.mu.Unlock()
+						})
+					}
 				})
 
-				sel := syncSelection{avm: pick.avm, spatial: pick.spatial, bilibili: pick.bilibili, external: pick.external}
+				sel := syncSelection{avm: pick.avm, spatial: pick.spatial, bilibili: pick.bilibili, external: pick.external, cloud: pick.cloud, emby: pick.emby}
 				selectedCount := sel.count()
 				if !questOn {
 					ui.Text(c, "头显数据线已断开，请重新插线后再确认同步").FontSize(11.5).TextColor(pal.StatusWarn)
@@ -434,7 +455,7 @@ func (a *App) renderSyncPickerModal(c *ui.Context, pal Palette) {
 					}
 					if pillButton(c, "sync-picker-confirm", pal, iconSync, confirmLbl, true, !questOn || selectedCount == 0 || apkBusy || pushBusy) {
 						open = false
-						a.confirmSyncPicker(syncSelection{avm: pick.avm, spatial: pick.spatial, bilibili: pick.bilibili, external: pick.external})
+						a.confirmSyncPicker(syncSelection{avm: pick.avm, spatial: pick.spatial, bilibili: pick.bilibili, external: pick.external, cloud: pick.cloud, emby: pick.emby})
 					}
 				})
 			})

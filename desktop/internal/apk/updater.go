@@ -56,15 +56,6 @@ func (r *ReleaseInfo) DesktopNewerThan(code int) bool {
 	return r != nil && r.DesktopAsset != nil && code > 0 && r.DesktopAsset.VersionCode > code
 }
 
-// LocalAPK describes a local built or downloaded APK ready for ADB installation.
-type LocalAPK struct {
-	Path     string
-	Name     string
-	Size     int64
-	ModTime  time.Time
-	Adjacent bool // true when found beside the running ABPlayer-Desktop executable
-}
-
 const (
 	maxAPKDownloadBytes   = 2 << 30
 	defaultAPKChunkSize   = 8 << 20
@@ -980,71 +971,6 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
-}
-
-// DiscoverLocalAPK checks sibling APKs beside the running executable first,
-// then an explicit remembered path, and finally quest-apk/Build/ABPlayer*.apk.
-func DiscoverLocalAPK(abPlayerDir, explicitPath string) *LocalAPK {
-	exeDir := ""
-	if exe, err := os.Executable(); err == nil {
-		exeDir = filepath.Dir(exe)
-	}
-	return discoverLocalAPKIn(exeDir, abPlayerDir, explicitPath)
-}
-
-// PICO builds share the Quest app ID. Never offer the Quest release or
-// a remembered Quest path as a Space Pro install candidate.
-func DiscoverPicoAPK() *LocalAPK {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil
-	}
-	return discoverPicoAPKIn(filepath.Dir(exe))
-}
-
-func discoverPicoAPKIn(dir string) *LocalAPK {
-	return localAPK(filepath.Join(dir, "ABPlayer-PICO.apk"), true)
-}
-
-func localAPK(path string, adjacent bool) *LocalAPK {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil
-	}
-	return &LocalAPK{
-		Path: path, Name: filepath.Base(path), Size: info.Size(),
-		ModTime: info.ModTime(), Adjacent: adjacent,
-	}
-}
-
-func discoverLocalAPKIn(exeDir, abPlayerDir, explicitPath string) *LocalAPK {
-	type candidate struct {
-		path     string
-		adjacent bool
-	}
-	var candidates []candidate
-	if dir := strings.TrimSpace(exeDir); dir != "" {
-		candidates = append(candidates,
-			candidate{filepath.Join(dir, "ABPlayer-Release.apk"), true},
-			candidate{filepath.Join(dir, "ABPlayer.apk"), true},
-		)
-	}
-	if p := strings.TrimSpace(explicitPath); p != "" && !strings.EqualFold(filepath.Base(p), "ABPlayer-PICO.apk") {
-		adj := exeDir != "" && strings.EqualFold(filepath.Clean(filepath.Dir(p)), filepath.Clean(exeDir))
-		candidates = append(candidates, candidate{p, adj})
-	}
-	if dir := strings.TrimSpace(abPlayerDir); dir != "" {
-		candidates = append(candidates,
-			candidate{filepath.Join(dir, "Build", "ABPlayer-Release.apk"), false},
-			candidate{filepath.Join(dir, "Build", "ABPlayer.apk"), false},
-		)
-	}
-	for _, cand := range candidates {
-		if found := localAPK(cand.path, cand.adjacent); found != nil {
-			return found
-		}
-	}
-	return nil
 }
 
 // NormalizeVersion strips leading "v"/"V" for clean version comparison.

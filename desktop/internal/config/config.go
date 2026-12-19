@@ -56,6 +56,29 @@ type ExternalSourceConfig struct {
 	AuthMode string `json:"auth_mode,omitempty"` // none | password | bearer
 }
 
+// CloudDriveConfig holds strictly non-sensitive metadata for one cloud drive.
+type CloudDriveConfig struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"` // webdav | openlist | 115_open
+	Name     string `json:"name"`
+	BaseURL  string `json:"base_url"`
+	Username string `json:"username,omitempty"`
+	ClientID string `json:"client_id,omitempty"`
+	AuthMode string `json:"auth_mode"`
+	RootPath string `json:"root_path,omitempty"`
+}
+
+// EmbyServerConfig holds strictly non-sensitive metadata for one Emby/Jellyfin server.
+type EmbyServerConfig struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"` // emby | jellyfin
+	Name     string `json:"name"`
+	BaseURL  string `json:"base_url"`
+	AuthMode string `json:"auth_mode"` // api_key | token
+	Username string `json:"username,omitempty"`
+	UserID   string `json:"user_id,omitempty"`
+}
+
 func NormalizeExternalAuthMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "password", "bearer", "none":
@@ -124,6 +147,12 @@ type Settings struct {
 	PushSpatial        bool                 `json:"push_spatial"`
 	PushExternal       bool                 `json:"push_external,omitempty"`
 	ExternalSource     ExternalSourceConfig `json:"external_source,omitempty"`
+	CloudDriveEnabled  bool                 `json:"cloud_drive_enabled"`
+	EmbyEnabled        bool                 `json:"emby_enabled"`
+	PushCloudDrives    bool                 `json:"push_cloud_drives,omitempty"`
+	PushEmbyServers    bool                 `json:"push_emby_servers,omitempty"`
+	CloudDrives        []CloudDriveConfig   `json:"cloud_drives,omitempty"`
+	EmbyServers        []EmbyServerConfig   `json:"emby_servers,omitempty"`
 	AdbPath            string `json:"adb_path,omitempty"`
 	LastLocalAPK       string `json:"last_local_apk,omitempty"`
 	LastUpdateCheck    int64  `json:"last_update_check,omitempty"`
@@ -147,9 +176,11 @@ func defaults(bundled bool) Settings {
 		DownloadMirror: !sysproxy.HasProxy(),
 		GpuProfile:     "auto",
 		PhotoModel:     "v3",
-		PushBilibili:   true,
-		PushAvm:        true,
-		CloseToTray:    true,
+		PushBilibili:      true,
+		PushAvm:           true,
+		CloudDriveEnabled: true,
+		EmbyEnabled:       true,
+		CloseToTray:       true,
 	}
 	if bundled {
 		s.AvmDir = filepath.Join(s.DataRoot, "services", "avm")
@@ -260,8 +291,10 @@ func LoadDesktop(bundled bool) (Settings, error) {
 	var disk struct {
 		Settings
 		DownloadMirror *bool `json:"download_mirror"`
-		AvmEnabled     *bool `json:"avm_enabled"`
-		CloseToTray    *bool `json:"close_to_tray"`
+		AvmEnabled        *bool `json:"avm_enabled"`
+		CloudDriveEnabled *bool `json:"cloud_drive_enabled"`
+		EmbyEnabled       *bool `json:"emby_enabled"`
+		CloseToTray       *bool `json:"close_to_tray"`
 		LocalOnly      bool  `json:"local_only"`
 	}
 	if err := json.Unmarshal(data, &disk); err != nil {
@@ -359,6 +392,20 @@ func LoadDesktop(bundled bool) (Settings, error) {
 		ext.Dialect = NormalizeExternalDialect(ext.Dialect)
 		ext.AuthMode = NormalizeExternalAuthMode(ext.AuthMode)
 		s.ExternalSource = ext
+	}
+	if disk.CloudDriveEnabled != nil {
+		s.CloudDriveEnabled = *disk.CloudDriveEnabled
+	}
+	if disk.EmbyEnabled != nil {
+		s.EmbyEnabled = *disk.EmbyEnabled
+	}
+	s.PushCloudDrives = disk.PushCloudDrives
+	s.PushEmbyServers = disk.PushEmbyServers
+	if len(disk.CloudDrives) > 0 {
+		s.CloudDrives = append([]CloudDriveConfig(nil), disk.CloudDrives...)
+	}
+	if len(disk.EmbyServers) > 0 {
+		s.EmbyServers = append([]EmbyServerConfig(nil), disk.EmbyServers...)
 	}
 	s.AdbPath = strings.TrimSpace(disk.AdbPath)
 	s.LastLocalAPK = strings.TrimSpace(disk.LastLocalAPK)

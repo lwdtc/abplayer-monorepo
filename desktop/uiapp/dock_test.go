@@ -38,7 +38,9 @@ func TestDockLayoutAndLocalInstall(t *testing.T) {
 	click(t, screen, install)
 	select {
 	case opts := <-picker:
-		if opts.Directory || opts.Multiple || len(opts.Filters) != 1 || !slices.Equal(opts.Filters[0].Extensions, []string{"apk"}) {
+		if opts.Directory || opts.Multiple || len(opts.Filters) != 2 ||
+			!slices.Equal(opts.Filters[0].Extensions, []string{"apk", "1", "apk.*"}) ||
+			!slices.Equal(opts.Filters[1].Extensions, []string{"*"}) {
 			t.Fatal("expected the local APK picker", opts)
 		}
 	case <-time.After(time.Second):

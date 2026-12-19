@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -271,6 +272,44 @@ func parsePackage(out, packageID string) (packageVersion, error) {
 	return packageVersion{packageID, ver, code}, nil
 }
 
+// adb install expects a .apk argument even when a browser saved app.apk.1.
+// Keep the original untouched. A temporary link avoids copying large packages
+// on the same volume. Only the private alias and its directory are removed.
+func adbInstallPath(path string) (string, func(), error) {
+	if strings.HasSuffix(path, ".apk") {
+		return path, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "abplayer-install-")
+	if err != nil {
+		return "", nil, err
+	}
+	alias := filepath.Join(dir, "install.apk")
+	cleanup := func() {
+		os.Remove(alias)
+		os.Remove(dir)
+	}
+	if err := os.Link(path, alias); err == nil {
+		return alias, cleanup, nil
+	}
+	src, err := os.Open(path)
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(alias, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	_, copyErr := io.Copy(dst, src)
+	if err := errors.Join(copyErr, dst.Close()); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return alias, cleanup, nil
+}
+
 // InstallAPK checks the current USB target and the APK platform before installing.
 func (c *Client) InstallAPK(ctx context.Context, serial, apkPath string, onLine func(string)) error {
 	if strings.TrimSpace(apkPath) == "" {
@@ -279,9 +318,6 @@ func (c *Client) InstallAPK(ctx context.Context, serial, apkPath string, onLine 
 	want, err := inspectAPK(apkPath)
 	if err != nil {
 		return err
-	}
-	if want.pkg != config.DefaultAppID {
-		return fmt.Errorf("仅可安装 %s，已拒绝其他包", config.DefaultAppID)
 	}
 	devices, err := c.Devices(ctx, "")
 	if err != nil {
@@ -304,7 +340,12 @@ func (c *Client) InstallAPK(ctx context.Context, serial, apkPath string, onLine 
 	if onLine != nil {
 		onLine(fmt.Sprintf("%s · %s (%d) → %s (%d)", want.pkg, old.name, old.code, want.name, want.code))
 	}
-	args := c.targetArgs(serial, "install", "-r", apkPath)
+	installPath, cleanup, err := adbInstallPath(apkPath)
+	if err != nil {
+		return fmt.Errorf("准备 APK 临时文件失败: %w", err)
+	}
+	defer cleanup()
+	args := c.targetArgs(serial, "install", "-r", installPath)
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 

@@ -197,7 +197,9 @@ namespace ABPlayer
                 if (Array.IndexOf(available, TargetRefreshHz) < 0 || requests >= 3 ||
                     (requests > 0 && Mathf.Abs(current - TargetRefreshHz) < .1f))
                 {
-                    Debug.Log($"[ABPlayerDisplay] OpenXR display {current:F0} Hz after {requests} requests.");
+                    Debug.Log($"[ABPlayerDisplay] OpenXR display {current:F0} Hz after {requests} requests. " +
+                        $"SceneAA={SceneAntialiasing.EnabledAtStartup} qualityMSAA={QualitySettings.antiAliasing} " +
+                        $"eyeSamples={XRSettings.eyeTextureDesc.msaaSamples}");
                     break;
                 }
                 display.displayFrequency = TargetRefreshHz;

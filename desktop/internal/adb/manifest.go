@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"unicode/utf16"
+
+	"ab-player-desktop/internal/config"
 )
 
 const (
@@ -40,11 +42,27 @@ type ProviderAPKInfo struct {
 var (
 	badManifest     = errors.New("无法核实 APK 包名和版本，请选择有效的分发包")
 	missingProvider = errors.New("该 APK 未声明导出的 ABPlayer 媒体源服务（com.abplayer.action.MEDIA_PROVIDER）")
+	ErrProviderAPK  = errors.New("选中的是媒体源插件。请先安装 ABPlayer 主程序，再到「头显」点「装插件包」。")
 )
 
 type apkInfo struct {
 	packageVersion
 	pxr, ovr int
+}
+
+// PlayerAPK identifies the headset app without relying on the filename or a device.
+type PlayerAPK struct {
+	Pico        bool
+	Version     string
+	VersionCode int
+}
+
+func InspectPlayerAPK(path string) (PlayerAPK, error) {
+	info, err := inspectAPK(path)
+	if err != nil {
+		return PlayerAPK{}, err
+	}
+	return PlayerAPK{Pico: info.pxr == 1, Version: info.name, VersionCode: info.code}, nil
 }
 
 // Quest and PICO share a package ID and can have matching versions. Only the
@@ -115,7 +133,19 @@ func inspectAPK(path string) (apkInfo, error) {
 		return apkInfo{}, err
 	}
 	info.packageVersion, err = readManifest(data)
-	return info, err
+	if err != nil {
+		return apkInfo{}, err
+	}
+	if info.pkg != config.DefaultAppID {
+		if _, err := readProviderManifest(data); err == nil {
+			return apkInfo{}, ErrProviderAPK
+		}
+		return apkInfo{}, errors.New("该文件不是 ABPlayer 主程序，请选择对应头显的 ABPlayer 安装包")
+	}
+	if info.checkPlatform(info.pxr == 1) != nil {
+		return apkInfo{}, errors.New("无法确认安装包适用于 Quest 还是 PICO，请重新选择正式版 APK")
+	}
+	return info, nil
 }
 
 func readAPKManifestBytes(path string) ([]byte, error) {
@@ -265,6 +295,9 @@ func readProviderManifest(data []byte) (ProviderAPKInfo, error) {
 	v, err := readManifest(data)
 	if err != nil {
 		return ProviderAPKInfo{}, err
+	}
+	if IsReservedAppPackage(v.pkg) {
+		return ProviderAPKInfo{}, errors.New("选中的是 ABPlayer 主程序，请在「头显」的「安装头显应用」中安装。")
 	}
 	type serviceState struct {
 		name         string

@@ -131,8 +131,9 @@ type App struct {
 	desktopUpdateDismissed bool
 	lastReleaseAttempt     time.Time
 	nowFunc                func() time.Time
-	localAPK               *apk.LocalAPK
-	picoAPK                *apk.LocalAPK
+	apkScanner             apk.LocalScanner
+	localAPKs              apk.LocalAPKs
+	apkLocalSource         *apk.LocalAPK
 	apkTargetSerial        string
 	apkTargetPico          bool
 	apkBusy                bool
@@ -168,6 +169,11 @@ type App struct {
 	extPluginBusy      bool
 	extPluginOK        bool
 	extPluginStatus    string
+	cloudSecrets       syncpush.RemoteSecretMap
+	embySecrets        syncpush.RemoteSecretMap
+	cloudVaultErr      string
+	embyVaultErr       string
+	remoteDraft        remoteMediaDraft
 	extPluginUntil     time.Time
 	extRelaySerial    string
 	extRelayLocalPort int
@@ -238,8 +244,6 @@ func NewApp() *App {
 	a.spatialClient = spatial.NewClient(fmt.Sprintf("http://127.0.0.1:%d", cfg.SpatialPort))
 	a.spatialManager = spatial.NewManager(cfg, a.runtimeManager, a.invalidate)
 	a.avmManager = avm.NewManager(cfg.AvmDir, cfg.AvmPort, a.runtimeManager, a.invalidate)
-	a.localAPK = apk.DiscoverLocalAPK(cfg.ABPlayerDir, cfg.LastLocalAPK)
-	a.picoAPK = apk.DiscoverPicoAPK()
 	a.desktopVersion, a.desktopVersionCode = embedded.ReadAvmVersion(cfg.AvmDir)
 
 	if !cfg.Staging() {
@@ -248,6 +252,16 @@ func NewApp() *App {
 		}
 		if sec, err := syncpush.LoadExternalSourceSecret(); err == nil && sec.Origin != "" && sec.Secret != "" {
 			a.extSourceSecret = sec
+		}
+		if m, err := syncpush.LoadCloudDriveSecrets(); err == nil {
+			a.cloudSecrets = m
+		} else {
+			a.cloudVaultErr = err.Error()
+		}
+		if m, err := syncpush.LoadEmbyServerSecrets(); err == nil {
+			a.embySecrets = m
+		} else {
+			a.embyVaultErr = err.Error()
 		}
 	}
 	return a
@@ -826,8 +840,9 @@ func (a *App) pollHardwareOnceLocked() {
 		branch = a.avmManager.GitBranch(ctx)
 	}
 	lans := config.DetectLANAddresses()
-	locAPK := apk.DiscoverLocalAPK(abDir, lastAPK)
-	picoAPK := apk.DiscoverPicoAPK()
+	// Publish the device and both platform candidates together, before the
+	// guide can proceed. Reading arbitrary APK manifests stays off the UI thread.
+	packages := a.apkScanner.Discover(abDir, lastAPK)
 
 	a.mu.Lock()
 	if adbCli != a.adbClient || abDir != a.settings.ABPlayerDir || lastAPK != a.settings.LastLocalAPK {
@@ -848,7 +863,7 @@ func (a *App) pollHardwareOnceLocked() {
 	}
 	changed := a.tools != checks || a.adbEnumerated != enumerated || !slices.Equal(a.devices, devs) ||
 		checkDisk && a.diskCache != disk || checkGit && a.avmBranch != branch ||
-		!slices.Equal(a.lanAddrs, lans) || !reflect.DeepEqual(a.localAPK, locAPK) || !reflect.DeepEqual(a.picoAPK, picoAPK)
+		!slices.Equal(a.lanAddrs, lans) || !reflect.DeepEqual(a.localAPKs, packages)
 	a.adbAvailable = avail
 	a.tools, a.adbEnumerated = checks, enumerated
 	a.devices = devs
@@ -901,7 +916,7 @@ func (a *App) pollHardwareOnceLocked() {
 		a.clearAvmInfoLocked()
 		changed = true
 	}
-	a.localAPK, a.picoAPK = locAPK, picoAPK
+	a.localAPKs = packages
 	a.mu.Unlock()
 	if changed {
 		a.invalidate()
@@ -1394,6 +1409,7 @@ func (a *App) downloadAndInstallReleaseAPK(expectedSerial string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.apkBusy = true
 	a.apkTargetSerial, a.apkTargetPico = serial, false
+	a.apkLocalSource = nil
 	a.apkCancel = cancel
 	a.apkStage = "正在从 GitHub 拉取 APK…"
 	a.apkProgress = 0.02
@@ -1458,25 +1474,81 @@ func (a *App) installLocalAPK(apkPath string, expected *adb.Device, remember boo
 		a.setNotice("warn", "头显已变化，已取消安装")
 		return
 	}
-	serial := dev.Serial
-	a.apkTargetSerial, a.apkTargetPico = serial, dev.IsPico()
-	a.apkBusy = true
-	a.apkStage = "ADB 推送安装中…"
-	a.apkProgress = 0.25
-	a.apkSpeed = ""
-	a.apkLastResult = ""
+	var candidates []apk.LocalAPK
+	if !remember && a.apkUpdater.HasReleasePin() {
+		for _, local := range a.localAPKs.For(dev.IsPico()) {
+			if local.Adjacent && local.Path == apkPath {
+				candidates = []apk.LocalAPK{local}
+				break
+			}
+		}
+	}
+	a.startLocalAPKLocked(*dev, apkPath, remember, candidates)
 	a.mu.Unlock()
 	a.invalidate()
+}
+
+// The guide may pick the newest trusted sibling. A direct install checks only
+// the displayed file. Explicit file picks still pass through InstallAPK.
+func (a *App) startLocalAPKLocked(dev adb.Device, apkPath string, remember bool, candidates []apk.LocalAPK) {
+	serial, pico := dev.Serial, dev.IsPico()
+	automatic := apkPath == ""
+	guide := a.onboardingActiveLocked() && a.onboard.step == obInstall
+	a.apkTargetSerial, a.apkTargetPico = serial, pico
+	a.apkBusy = true
+	a.apkLocalSource = nil
+	a.apkStage = "正在检查安装包…"
+	a.apkProgress = 0
+	a.apkSpeed = ""
+	a.apkLastResult = ""
+	if guide {
+		a.onboard.installTried = true
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if len(candidates) != 0 {
+		a.apkStage = "正在校验同目录安装包的正式签名…"
+		a.apkCancel = cancel
+	}
 
 	go func() {
 		defer func() {
+			cancel()
 			a.mu.Lock()
 			a.apkBusy = false
+			a.apkCancel = nil
 			a.mu.Unlock()
 			a.pollHardwareOnce()
 			a.invalidate()
 		}()
-		if a.installAPKToSerial(context.Background(), serial, apkPath, 0.35) && remember && !dev.IsPico() {
+		if len(candidates) != 0 {
+			minCode := 0
+			if automatic {
+				minCode = dev.AppCode
+			}
+			chosen, err := a.apkUpdater.VerifiedSibling(ctx, candidates, pico, minCode)
+			a.mu.Lock()
+			a.apkCancel = nil
+			current := a.primaryDeviceLocked()
+			switch {
+			case ctx.Err() != nil || (guide && (!a.onboardingActiveLocked() || a.onboard.step != obInstall)):
+				a.apkLastResult = "已取消安装，可手动选择安装包"
+			case current == nil || current.Serial != serial || current.IsPico() != pico || (guide && !a.onboard.matchesHeadset(current)):
+				a.apkLastResult = "头显已变化，已取消安装"
+			case err != nil:
+				a.apkLastResult = err.Error()
+			case automatic && current.Installed && current.AppCode >= chosen.VersionCode:
+				a.apkLastResult = "头显已安装相同或更高版本，无需重复安装"
+			default:
+				a.apkLocalSource = &chosen
+				apkPath = chosen.Path
+			}
+			ready := a.apkLocalSource != nil
+			a.mu.Unlock()
+			if !ready {
+				return
+			}
+		}
+		if a.installAPKToSerial(context.Background(), serial, apkPath, 0.35) && remember && !pico {
 			a.mu.Lock()
 			a.settings.LastLocalAPK = apkPath
 			a.saveAsyncLocked()
@@ -1485,21 +1557,30 @@ func (a *App) installLocalAPK(apkPath string, expected *adb.Device, remember boo
 	}()
 }
 
+func apkFileFilters() []mygo.FileFilter {
+	return []mygo.FileFilter{
+		{Name: "Android 安装包（含 .apk.1）", Extensions: []string{"apk", "1", "apk.*"}},
+		{Name: "所有文件", Extensions: []string{"*"}},
+	}
+}
+
 func (a *App) PickLocalAPKAndInstall() {
 	a.mu.Lock()
 	win, dev := a.win, a.primaryDeviceLocked()
 	blocked := dev == nil || a.apkBusy || a.pushBusy || a.extPluginBusy
+	if !blocked && a.onboardingActiveLocked() && a.onboard.step == obInstall {
+		// A delayed GitHub response must not start an install behind the picker.
+		a.onboard.installTried = true
+	}
 	a.mu.Unlock()
 	if blocked {
 		return
 	}
 	go func() {
 		paths, err := a.openDialog(mygo.OpenDialogOptions{
-			Parent: win,
-			Title:  "选择 ABPlayer 安装包 · " + dev.DisplayModel(),
-			Filters: []mygo.FileFilter{
-				{Name: "Android 安装包", Extensions: []string{"apk"}},
-			},
+			Parent:  win,
+			Title:   "选择 ABPlayer 主程序 · " + dev.DisplayModel() + "（插件请用「装插件包」）",
+			Filters: apkFileFilters(),
 		})
 		if err != nil {
 			a.setNotice("err", "选择安装包失败："+err.Error())
@@ -1734,14 +1815,20 @@ func (a *App) SyncAvmToQuest() {
 
 func (a *App) buildPushPayloadLocked() syncpush.ConfigPayload {
 	pushExt := a.settings.PushExternal && a.externalSyncStatusLocked().ready
-	return a.buildPushPayloadForAllLocked(a.settings.PushAvm, a.settings.PushSpatial, a.settings.PushBilibili, pushExt)
+	pushCloud := a.settings.PushCloudDrives && a.cloudSyncStatusLocked().ready
+	pushEmby := a.settings.PushEmbyServers && a.embySyncStatusLocked().ready
+	return a.buildPushPayloadForSelectionLocked(a.settings.PushAvm, a.settings.PushSpatial, a.settings.PushBilibili, pushExt, pushCloud, pushEmby)
 }
 
 func (a *App) buildPushPayloadForLocked(pushAvm, pushSpatial, pushBili bool) syncpush.ConfigPayload {
-	return a.buildPushPayloadForAllLocked(pushAvm, pushSpatial, pushBili, false)
+	return a.buildPushPayloadForSelectionLocked(pushAvm, pushSpatial, pushBili, false, false, false)
 }
 
 func (a *App) buildPushPayloadForAllLocked(pushAvm, pushSpatial, pushBili, pushExt bool) syncpush.ConfigPayload {
+	return a.buildPushPayloadForSelectionLocked(pushAvm, pushSpatial, pushBili, pushExt, false, false)
+}
+
+func (a *App) buildPushPayloadForSelectionLocked(pushAvm, pushSpatial, pushBili, pushExt, pushCloud, pushEmby bool) syncpush.ConfigPayload {
 	var p syncpush.ConfigPayload
 	p.DesktopID = a.settings.DesktopID
 	p.DesktopName, _ = os.Hostname()
@@ -1769,6 +1856,14 @@ func (a *App) buildPushPayloadForAllLocked(pushAvm, pushSpatial, pushBili, pushE
 				p.ExtSourceSecret = a.resolvedExternalSecretLocked(origin)
 			}
 		}
+	}
+	if !a.settings.Staging() && pushCloud {
+		p.CloudDriveEnabled = boolPtr(a.settings.CloudDriveEnabled)
+		p.CloudDrives = a.buildCloudPayloadsLocked()
+	}
+	if !a.settings.Staging() && pushEmby {
+		p.EmbyEnabled = boolPtr(a.settings.EmbyEnabled)
+		p.EmbyServers = a.buildEmbyPayloadsLocked()
 	}
 	return p
 }
