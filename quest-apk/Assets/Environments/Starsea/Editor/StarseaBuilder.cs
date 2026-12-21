@@ -97,7 +97,7 @@ namespace ABPlayer.Editor
                 d.sortOrder=110;
                 d.accentColor=new Color(1,.45f,.69f);
                 d.transitionVeilColor=new Color(.092f,.047f,.14f);
-                d.resourcesPrefabPath="Environments/Starsea/Starsea";
+                d.SetContent("Starsea");
                 d.usesAmbientFilmTint=d.supportsFilmLink=true;
                 d.requiresFilmMirrorTexture=false;
                 // Concert recordings already carry venue ambience.

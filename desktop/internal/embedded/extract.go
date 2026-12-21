@@ -3,6 +3,7 @@ package embedded
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -132,7 +133,7 @@ func VerifyBundle() error {
 	if _, err := ExtractService(SpatialZip, filepath.Join(root, "spatial")); err != nil {
 		return err
 	}
-	if _, err := ExtractService(FFmpegZip, filepath.Join(root, "ffmpeg")); err != nil {
+	if _, err := ExtractFFmpeg(filepath.Join(root, "ffmpeg")); err != nil {
 		return err
 	}
 	if err := ExtractADB(filepath.Join(root, "adb")); err != nil {
@@ -151,10 +152,15 @@ func VerifyBundle() error {
 	return err
 }
 
-// ExtractService safely unpacks an embedded service zip into destDir if not already up-to-date.
-// Preserves user runtime directories (data/, cache/, models/, vendor/, .venv*) across upgrades.
+// ExtractService verifies the small AVM and Spatial source bundles on every
+// start. A surviving archive stamp says nothing about missing service files.
 func ExtractService(zipBytes []byte, destDir string) (bool, error) {
-	return extractBundle(zipBytes, destDir, false)
+	return extractBundle(zipBytes, destDir, true)
+}
+
+// Keep the large media binaries on the stamp-only fast path.
+func ExtractFFmpeg(destDir string) (bool, error) {
+	return extractBundle(FFmpegZip, destDir, false)
 }
 
 func ExtractPython(destDir string) (bool, error) {
@@ -185,11 +191,33 @@ func extractBundle(zipBytes []byte, destDir string, verifyFiles bool) (bool, err
 	}
 	want := shortHash(zipBytes)
 	stampPath := filepath.Join(destDir, bundleStampFile)
-	if cur, err := os.ReadFile(stampPath); !verifyFiles && err == nil && strings.TrimSpace(string(cur)) == want {
+	cur, err := os.ReadFile(stampPath)
+	current := err == nil && strings.TrimSpace(string(cur)) == want
+	if !verifyFiles && current {
 		return false, nil
+	}
+	if verifyFiles {
+		// Never repair a managed directory redirected to a user's folder.
+		for _, dir := range []string{filepath.Dir(destDir), destDir} {
+			info, err := os.Lstat(dir)
+			if err != nil && !os.IsNotExist(err) {
+				return false, err
+			}
+			if err == nil && !info.IsDir() {
+				return false, errors.New("无法修复服务目录，请检查目录或链接 " + dir)
+			}
+		}
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return false, err
+	}
+	var root *os.Root
+	if verifyFiles {
+		root, err = os.OpenRoot(destDir)
+		if err != nil {
+			return false, err
+		}
+		defer root.Close()
 	}
 
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
@@ -198,6 +226,7 @@ func extractBundle(zipBytes []byte, destDir string, verifyFiles bool) (bool, err
 	}
 
 	cleanRoot := filepath.Clean(destDir)
+	changed := !current
 	for _, f := range zr.File {
 		rel := filepath.Clean(filepath.FromSlash(f.Name))
 		if rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
@@ -214,6 +243,14 @@ func extractBundle(zipBytes []byte, destDir string, verifyFiles bool) (bool, err
 		if !strings.HasPrefix(filepath.Clean(dst), cleanRoot+string(os.PathSeparator)) && filepath.Clean(dst) != cleanRoot {
 			return false, errors.New("embedded: zip path traversal rejected")
 		}
+		if verifyFiles {
+			repaired, err := verifyBundleEntry(root, f, rel)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || repaired
+			continue
+		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(dst, 0o755); err != nil {
 				return false, err
@@ -223,37 +260,61 @@ func extractBundle(zipBytes []byte, destDir string, verifyFiles bool) (bool, err
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return false, err
 		}
-		if verifyFiles {
-			// Repair missing or changed files even with a valid stamp. Leave a
-			// matching executable alone when the ADB daemon is already running.
-			entry, err := f.Open()
-			if err != nil {
-				return false, err
-			}
-			data, err := io.ReadAll(entry)
-			entry.Close()
-			if err != nil {
-				return false, err
-			}
-			if previous, err := os.ReadFile(dst); err == nil && bytes.Equal(previous, data) {
-				continue
-			}
-			tmp := dst + ".part"
-			if err := os.WriteFile(tmp, data, 0o755); err != nil {
-				return false, err
-			}
-			if err := os.Rename(tmp, dst); err != nil {
-				return false, err
-			}
-		} else if err := writeZipEntry(f, dst); err != nil {
+		if err := writeZipEntry(f, dst); err != nil {
 			return false, err
 		}
 	}
 
-	if err := os.WriteFile(stampPath, []byte(want), 0o644); err != nil {
+	if !current {
+		if verifyFiles {
+			err = replaceBundleFile(root, bundleStampFile, []byte(want), 0o644)
+		} else {
+			err = os.WriteFile(stampPath, []byte(want), 0o644)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return changed, nil
+}
+
+func verifyBundleEntry(root *os.Root, f *zip.File, rel string) (bool, error) {
+	if f.FileInfo().IsDir() {
+		return false, root.MkdirAll(rel, 0o755)
+	}
+	entry, err := f.Open()
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	data, err := io.ReadAll(entry)
+	entry.Close()
+	if err != nil {
+		return false, err
+	}
+	// Leave healthy files in place, including a running ADB executable.
+	info, err := root.Lstat(rel)
+	if err == nil && info.Mode().IsRegular() && info.Size() == int64(len(data)) {
+		if previous, err := root.ReadFile(rel); err == nil && bytes.Equal(previous, data) {
+			return false, nil
+		}
+	}
+	if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+		return false, err
+	}
+	return true, replaceBundleFile(root, rel, data, 0o755)
+}
+
+func replaceBundleFile(root *os.Root, name string, data []byte, perm os.FileMode) error {
+	tmp := name + "." + rand.Text() + ".part"
+	if err := root.WriteFile(tmp, data, perm); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	if err := root.Rename(tmp, name); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // ExtractUV unpacks the embedded standalone uv.exe into destPath if missing or updated.

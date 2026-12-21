@@ -32,7 +32,7 @@ namespace ABPlayer
         Button[] audioModeButtons, audioPresetButtons;
         Button followSceneReverbButton, spatialEnvironmentButton, cameraPermissionButton, showAvmLibraryButton, showCloudDriveButton, showEmbyButton, loginBilibiliButton, logoutBilibiliButton;
         Button bilibiliOverseasButton;
-        Button sceneAntialiasingButton;
+        Button sceneAntialiasingButton, ambienceButton, globalGesturesButton;
 
         public static SettingsPanelView Instance { get; private set; }
 
@@ -114,6 +114,7 @@ namespace ABPlayer
             RefreshAvmToggle();
             RefreshBilibiliOverseasToggle();
             RefreshSceneAntialiasing();
+            RefreshGlobalGesturesToggle();
             RefreshPermissionControl();
         }
 
@@ -157,6 +158,15 @@ namespace ABPlayer
                 ToggleEmby, appearance, Store == null || Store.EmbyEnabled, false, ControlFontSize);
             showEmbyButton.name = "ToggleEmby";
             Place((RectTransform)showEmbyButton.transform, 318f, -74f, 240f, 48f);
+
+            if (GlobalHandGestures.Available)
+            {
+                globalGesturesButton = CatalogWidgets.PillButton(root, "全局手势：开",
+                    ToggleGlobalGestures, appearance, GlobalHandGestures.Enabled, false, ControlFontSize);
+                globalGesturesButton.name = "ToggleGlobalGestures";
+                Place((RectTransform)globalGesturesButton.transform, 696f, -74f, 264f, 48f);
+                RefreshGlobalGesturesToggle();
+            }
 
             RefreshAvmToggle();
 
@@ -210,6 +220,12 @@ namespace ABPlayer
             }
 
             Label("AudioReverbLabel", "空间环境与混响", -650f, -398f, 500f);
+            ambienceButton = CatalogWidgets.PillButton(root, "环境声：" + SpatialAudioBridge.AmbienceLevelDisplayName,
+                () => SpatialAudioBridge.CycleAmbienceLevel(),
+                appearance, SpatialAudioBridge.AmbienceEnabled, false, ControlFontSize);
+            ambienceButton.name = "AudioAmbience";
+            Place((RectTransform)ambienceButton.transform, -124f, -398f, 184f, 48f);
+
             followSceneReverbButton = CatalogWidgets.PillButton(root, "跟随场景混响",
                 () => SpatialAudioBridge.SetFollowSceneReverb(!SpatialAudioBridge.FollowSceneReverb),
                 appearance, SpatialAudioBridge.FollowSceneReverb, false, ControlFontSize);
@@ -503,6 +519,27 @@ namespace ABPlayer
             var label = sceneAntialiasingButton.GetComponentInChildren<TMP_Text>(true);
             if (label) label.text = (enabled ? "场景抗锯齿：2×" : "场景抗锯齿：关") +
                 (SceneAntialiasing.RestartRequired ? " · 待重启" : "");
+        }
+
+        void ToggleGlobalGestures()
+        {
+            Haptics.Click();
+            bool next = !GlobalHandGestures.Enabled;
+            GlobalHandGestures.Enabled = next;
+            if (!next) ABPlayer.Interaction.CommonData.GetInputDetector()?.ResetGlobalGestures();
+            RefreshGlobalGesturesToggle();
+            if (status) status.text = next
+                ? "已开启全局手势：立掌左右挥手全局返回；播放时捏拳左右移快退/快进（松拳跳转），上下移微调机内音量。"
+                : "已关闭全局手势，恢复仅播放页与漫画页挥手返回。";
+        }
+
+        void RefreshGlobalGesturesToggle()
+        {
+            if (!globalGesturesButton) return;
+            bool enabled = GlobalHandGestures.Enabled;
+            CatalogWidgets.SetPillSelected(globalGesturesButton, enabled);
+            var label = globalGesturesButton.GetComponentInChildren<TMP_Text>(true);
+            if (label) label.text = enabled ? "全局手势：开" : "全局手势：关";
         }
 
         void OnCapabilitiesChanged(ServiceCapabilitySnapshot _) => RefreshServiceAndAccountStatus();
@@ -993,6 +1030,12 @@ namespace ABPlayer
                     CatalogWidgets.SetPillSelected(audioPresetButtons[i], i == preset);
             }
             bool follow = SpatialAudioBridge.FollowSceneReverb;
+            if (ambienceButton)
+            {
+                var ambLabel = ambienceButton.GetComponentInChildren<TMP_Text>(true);
+                if (ambLabel) ambLabel.text = "环境声：" + SpatialAudioBridge.AmbienceLevelDisplayName;
+                CatalogWidgets.SetPillSelected(ambienceButton, SpatialAudioBridge.AmbienceEnabled);
+            }
             if (followSceneReverbButton)
                 CatalogWidgets.SetPillSelected(followSceneReverbButton, follow);
             if (spatialEnvironmentButton)
@@ -1016,7 +1059,10 @@ namespace ABPlayer
                 string reverbDesc = env.HasValue && follow
                     ? $"当前场景混响：{env.Value.Name}"
                     : follow ? "场景切换时将自动匹配环境混响" : "已固定使用上方音效预设混响";
-                audioHint.text = modeDesc + " · " + reverbDesc;
+                string ambienceDesc = SpatialAudioBridge.AmbienceEnabled
+                    ? $"环境声：{SpatialAudioBridge.AmbienceLevelDisplayName}（选片和暂停时播放，起播自动减弱或静音）"
+                    : "环境声已关闭";
+                audioHint.text = modeDesc + " · " + reverbDesc + " · " + ambienceDesc;
             }
         }
 

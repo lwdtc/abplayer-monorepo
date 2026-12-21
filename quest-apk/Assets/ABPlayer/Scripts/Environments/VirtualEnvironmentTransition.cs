@@ -102,6 +102,11 @@ namespace ABPlayer
 
         public VirtualEnvironmentDescriptor Destination { get; private set; }
         public bool IsTransitioning => Destination != null;
+        internal static void ShowLoungeProgress(TMPro.TMP_Text label, float progress)
+        {
+            string step = progress < .68f ? "推开书房的门" : progress < .9f ? "整理书架" : "放好唱针";
+            label.text = step + "   " + Mathf.RoundToInt(100f * Mathf.Clamp01(progress)) + "%";
+        }
         public bool NeedsPassthrough { get; private set; }
         public float NormalizedProgress => IsTransitioning ? Mathf.Clamp01(elapsed / duration) : 0f;
         public int StageIndex => !IsTransitioning ? -1 : NormalizedProgress < 0.30f ? 0 : NormalizedProgress < 0.60f ? 1 : 2;

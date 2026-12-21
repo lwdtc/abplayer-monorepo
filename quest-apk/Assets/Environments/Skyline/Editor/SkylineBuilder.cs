@@ -154,7 +154,7 @@ namespace ABPlayer.Editor
                 d.thumbnail = Thumbnail(thumb);
                 d.accentColor = new Color(1f,.64f,.34f);
                 d.transitionVeilColor = new Color(.016f,.04f,.095f);
-                d.resourcesPrefabPath = "Environments/Skyline/Skyline";
+                d.SetContent("Skyline");
                 d.usesAmbientFilmTint = d.supportsFilmLink = true;
                 d.requiresFilmMirrorTexture = d.hasReverb = false;
                 EditorUtility.SetDirty(d);

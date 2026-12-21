@@ -135,7 +135,7 @@ func InstallMediaTools() error {
 	if len(embedded.FFmpegZip) == 0 {
 		return nil
 	}
-	if _, err := embedded.ExtractService(embedded.FFmpegZip, mediaDir()); err != nil {
+	if _, err := embedded.ExtractFFmpeg(mediaDir()); err != nil {
 		return err
 	}
 	for _, name := range []string{"ffmpeg", "ffprobe"} {
@@ -380,6 +380,32 @@ func serviceRequirements(name string) (string, []string) {
 	return "", nil
 }
 
+// EnsureServiceFiles confines bundle repair to the app-owned source directory.
+// Never unpack over a custom checkout, a library or a user-selected folder.
+func EnsureServiceFiles(serviceDir, name string) (bool, error) {
+	if !embedded.HasServices() {
+		return false, nil
+	}
+	var data []byte
+	switch name {
+	case "avm":
+		data = embedded.AvmZip
+	case "spatial":
+		data = embedded.SpatialZip
+	default:
+		return false, errors.New("未知服务")
+	}
+	dir := filepath.Join(config.AppDataDir(), "services", name)
+	if !strings.EqualFold(filepath.Clean(serviceDir), dir) {
+		return false, nil
+	}
+	changed, err := embedded.ExtractService(data, dir)
+	if err != nil {
+		return false, fmt.Errorf("无法准备内置服务，请检查目录权限或文件占用后重试（%s）：%w", dir, err)
+	}
+	return changed, nil
+}
+
 // Every entry (startup, manual start and model setup) checks the same
 // dependencies. A matching manifest alone cannot detect a broken venv.
 func (r *RuntimeManager) EnsureServiceVenv(ctx context.Context, serviceDir, venvName string) (exe string, resultErr error) {
@@ -415,7 +441,15 @@ func (r *RuntimeManager) EnsureServiceVenv(ctx context.Context, serviceDir, venv
 	reqPath := filepath.Join(serviceDir, "requirements.txt")
 	wantStamp := requirementsStamp(reqPath)
 	if wantStamp == "" {
-		return "", fmt.Errorf("%s 缺少可读的 requirements.txt", serviceLabel)
+		// Re-enabling the library or requesting a model can bypass the UI's
+		// initial unpack, even if the Python environment is already installed.
+		if _, err := EnsureServiceFiles(serviceDir, venvName); err != nil {
+			return "", err
+		}
+		wantStamp = requirementsStamp(reqPath)
+		if wantStamp == "" {
+			return "", fmt.Errorf("%s 无法读取服务文件，请检查目录和读取权限（%s）", serviceLabel, reqPath)
+		}
 	}
 	if fileExists(pyExe) && readStamp(venvDir) == wantStamp && checkPythonImports(ctx, pyExe, probeImports) {
 		return pyExe, nil
@@ -870,7 +904,7 @@ func probePython(ctx context.Context, pyExe string, modules []string) error {
 
 func requirementsStamp(reqPath string) string {
 	raw, err := os.ReadFile(reqPath)
-	if err != nil {
+	if err != nil || len(raw) == 0 {
 		return ""
 	}
 	sum := sha256.Sum256(raw)

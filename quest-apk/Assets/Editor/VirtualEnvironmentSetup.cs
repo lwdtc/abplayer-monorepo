@@ -82,7 +82,7 @@ namespace ABPlayer.Editor
                 d.accentColor = new Color(0.86f, 0.91f, 0.99f, 1f);
                 d.transitionVeilColor = new Color(0.05f, 0.07f, 0.11f, 1f);
                 d.thumbnail = null;
-                d.resourcesPrefabPath = "";
+                d.SetContent("");
                 d.supportsFilmLink = false;
                 d.requiresFilmMirrorTexture = false;
                 d.usesAmbientFilmTint = false;
@@ -100,7 +100,7 @@ namespace ABPlayer.Editor
                 d.accentColor = new Color(0.24f, 0.85f, 0.92f, 1f);
                 d.transitionVeilColor = new Color(0.025f, 0.065f, 0.105f, 1f);
                 d.thumbnail = grottoThumb;
-                d.resourcesPrefabPath = "Environments/CrystalGrotto/CrystalGrotto";
+                d.SetContent("CrystalGrotto");
                 d.supportsFilmLink = true;
                 d.requiresFilmMirrorTexture = true;
                 d.filmMirrorSize = new Vector2Int(256, 144);
@@ -124,7 +124,7 @@ namespace ABPlayer.Editor
                 d.accentColor = new Color(0.98f, 0.68f, 0.44f, 1f);
                 d.transitionVeilColor = new Color(0.13f, 0.08f, 0.10f, 1f);
                 d.thumbnail = cloudThumb;
-                d.resourcesPrefabPath = "Environments/CloudSea/CloudSea";
+                d.SetContent("CloudSea");
                 d.supportsFilmLink = true;
                 d.requiresFilmMirrorTexture = true;
                 d.filmMirrorSize = new Vector2Int(256, 144);
@@ -148,7 +148,7 @@ namespace ABPlayer.Editor
                 d.accentColor = new Color(0.28f, 0.92f, 0.68f, 1f);
                 d.transitionVeilColor = new Color(0.018f, 0.045f, 0.055f, 1f);
                 d.thumbnail = lakeThumb;
-                d.resourcesPrefabPath = "Environments/ObsidianLake/ObsidianLake";
+                d.SetContent("ObsidianLake");
                 d.supportsFilmLink = true;
                 d.requiresFilmMirrorTexture = true;
                 d.filmMirrorSize = new Vector2Int(384, 216);
@@ -172,11 +172,12 @@ namespace ABPlayer.Editor
                 d.accentColor = new Color(0.92f, 0.82f, 0.36f, 1f);
                 d.transitionVeilColor = new Color(0.11f, 0.15f, 0.14f, 1f);
                 d.thumbnail = wheatThumb;
-                d.resourcesPrefabPath = "Environments/MistMeadowWheat/MistMeadowWheat";
+                d.SetContent("MistMeadowWheat");
                 d.supportsFilmLink = true;
                 d.requiresFilmMirrorTexture = false;
                 d.usesAmbientFilmTint = true;
                 d.glassExposure = 0.85f;
+                d.ambienceLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Environments/Ambience/Breeze.ogg");
                 d.hasReverb = true;
                 d.reverbName = "雾气麦浪草原";
                 d.reverbRoomDb = -19.5f;
@@ -195,11 +196,12 @@ namespace ABPlayer.Editor
                 d.accentColor = new Color(0.58f, 0.82f, 0.60f, 1f);
                 d.transitionVeilColor = new Color(0.09f, 0.12f, 0.12f, 1f);
                 d.thumbnail = meadowThumb;
-                d.resourcesPrefabPath = "Environments/MistMeadow/MistMeadow";
+                d.SetContent("MistMeadow");
                 d.supportsFilmLink = true;
                 d.requiresFilmMirrorTexture = false;
                 d.usesAmbientFilmTint = true;
                 d.glassExposure = 0.88f;
+                d.ambienceLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Environments/Ambience/Breeze.ogg");
                 d.hasReverb = true;
                 d.reverbName = "雾气草原";
                 d.reverbRoomDb = -19.0f;

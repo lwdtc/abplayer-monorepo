@@ -1,0 +1,50 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: School
+  m_Shader: {fileID: 4800000, guid: 92b0365702f1a3047804ebff2e638736, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 2000
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _Detail:
+        m_Texture: {fileID: 2800000, guid: 91c4173886c22734f9b5e6878333f335, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Extra:
+        m_Texture: {fileID: 2800000, guid: 69b3729f348707d4aae31969da29bed2, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MainTex:
+        m_Texture: {fileID: 2800000, guid: 6ef87b51a63372341a8f2f7d51d3a8d3, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Dest: 0
+    - _Style: 0
+    - _Write: 1
+    m_Colors:
+    - _BellAxis: {r: 0.51, g: 0.441, b: -0.74, a: 0}
+    - _BellClock: {r: -1, g: 0, b: 0, a: 0}
+    - _BellFlight: {r: 0.568, g: 0.469, b: 0.677, a: 0.021}
+    - _BellSky: {r: 0, g: 0, b: 0, a: 0.69}
+    - _VenueLighting: {r: 0, g: 0, b: 0, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

@@ -260,8 +260,28 @@ func Load() (Settings, error) {
 	return LoadDesktop(false)
 }
 
+// Older releases let users pick a media folder as the service source. Only
+// keep an explicit checkout if both its entry point and dependency list work.
+func usableServiceSource(dir string, files ...string) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	for _, name := range files {
+		path := filepath.Join(dir, name)
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return false
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		f.Close()
+	}
+	return true
+}
+
 // A release launched from inside a checkout must still extract and use
-// its embedded services. Only explicit, saved module paths override them.
+// its embedded services unless a working source directory was saved.
 func LoadDesktop(bundled bool) (Settings, error) {
 	s := defaults(bundled)
 	marker, markerErr := os.ReadFile(filepath.Join(AvmDir(), ".tier4a"))
@@ -350,12 +370,20 @@ func LoadDesktop(bundled bool) (Settings, error) {
 	if disk.AvmPort > 0 {
 		s.AvmPort = portFromEnv("AVM_PORT", disk.AvmPort)
 	}
-	if strings.TrimSpace(disk.SpatialDir) != "" {
-		s.SpatialDir = disk.SpatialDir
+	migrated := disk.LocalOnly
+	serviceDir := func(saved, fallback string, files ...string) string {
+		saved = strings.TrimSpace(saved)
+		if saved == "" || strings.EqualFold(filepath.Clean(saved), fallback) {
+			return fallback
+		}
+		if bundled && !usableServiceSource(saved, files...) {
+			migrated = true
+			return fallback
+		}
+		return saved
 	}
-	if strings.TrimSpace(disk.AvmDir) != "" {
-		s.AvmDir = disk.AvmDir
-	}
+	s.SpatialDir = serviceDir(disk.SpatialDir, s.SpatialDir, "spatial_3d_server/app.py", "requirements.txt")
+	s.AvmDir = serviceDir(disk.AvmDir, s.AvmDir, "run.py", "app/cli.py", "requirements.txt")
 	if strings.TrimSpace(disk.ABPlayerDir) != "" {
 		s.ABPlayerDir = disk.ABPlayerDir
 	}
@@ -369,7 +397,6 @@ func LoadDesktop(bundled bool) (Settings, error) {
 	s.WheelMirror, s.PyPIMirror = disk.WheelMirror, disk.PyPIMirror
 	s.OnboardingDone = disk.OnboardingDone
 	s.LibraryDisabled = disk.LibraryDisabled
-	migrated := disk.LocalOnly
 	if disk.AvmEnabled != nil {
 		s.AvmEnabled = *disk.AvmEnabled
 	} else if disk.OnboardingDone && !disk.LibraryDisabled {
@@ -419,7 +446,7 @@ func LoadDesktop(bundled bool) (Settings, error) {
 		s.AutoDiscoverSiblings()
 	}
 	if migrated {
-		// Automatically persist legacy local_only / avm_enabled upgrades.
+		// Persist legacy setting upgrades and repaired service paths together.
 		_ = Save(s)
 	}
 	return s, nil

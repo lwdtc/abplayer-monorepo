@@ -21,7 +21,8 @@ MonoBehaviour:
   accentColor: {r: 1, g: 0.45, b: 0.69, a: 1}
   transitionVeilColor: {r: 0.092, g: 0.047, b: 0.14, a: 1}
   thumbnail: {fileID: 21300000, guid: f9c1aa220c3866f4bb6f214d23dc97aa, type: 3}
-  resourcesPrefabPath: Environments/Starsea/Starsea
+  contentSource: 0
+  contentKey: Starsea
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 0
   filmMirrorSize: {x: 256, y: 144}

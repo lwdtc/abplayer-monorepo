@@ -20,12 +20,14 @@ MonoBehaviour:
   accentColor: {r: 0.58, g: 0.82, b: 0.6, a: 1}
   transitionVeilColor: {r: 0.09, g: 0.12, b: 0.12, a: 1}
   thumbnail: {fileID: 21300000, guid: 659ed0bf893aca240998ceba9d70d3f2, type: 3}
-  resourcesPrefabPath: Environments/MistMeadow/MistMeadow
+  contentSource: 0
+  contentKey: MistMeadow
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 0
   filmMirrorSize: {x: 256, y: 144}
   usesAmbientFilmTint: 1
   glassExposure: 0.88
+  ambienceLoop: {fileID: 8300000, guid: 767410d3837140d2a5495f926ebb0516, type: 3}
   hasReverb: 1
   reverbName: "\u96FE\u6C14\u8349\u539F"
   reverbRoomDb: -19

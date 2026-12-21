@@ -38,7 +38,7 @@ func (a *App) renderSyncPage(c *ui.Context, pal Palette) {
 			selected = label
 		}
 	}
-	apkBusy := a.apkBusy
+	apkBusy := a.apkBusy || a.scenes.busy
 	staging := a.settings.Staging()
 	ack := a.lastAck
 	managed := a.spatialManager.ManagedRunning()
@@ -312,6 +312,10 @@ func (a *App) renderSyncPage(c *ui.Context, pal Palette) {
 							ui.Text(c, doneSub).FontSize(12).TextColor(pal.TextSecondary).SingleLine()
 						})
 					})
+			}
+
+			if !staging {
+				a.renderScenes(c, pal)
 			}
 
 			// Card 4: Animated USB-C <-> Wi-Fi visual connection bridge

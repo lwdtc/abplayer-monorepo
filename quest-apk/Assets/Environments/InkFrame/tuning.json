@@ -1,0 +1,25 @@
+{
+    "roomOffset": { "x": 0.0, "y": 0.0, "z": 1.15 },
+    "comic": {
+        "belowScreen": true,
+        "zPull": 0.85,
+        "topY": -1.62,
+        "slotOffsetX": 1.02,
+        "staggerY": 0.05,
+        "belowBand": 1.72,
+        "belowCantDeg": 5.0,
+        "pitchDeg": 7.0,
+        "inset": 2.84,
+        "band": 1.06,
+        "row": 0.215,
+        "enterOutset": 0.04,
+        "leftY": 0.22,
+        "rightY": -0.28,
+        "cantDeg": 20.0,
+        "fontScale": 1.15,
+        "donOffset": { "x": -0.08, "y": -0.04, "z": 0.35 },
+        "donScale": 0.92,
+        "goOffset": { "x": -0.28, "y": 0.55, "z": 0.30 },
+        "goScale": 0.92
+    }
+}

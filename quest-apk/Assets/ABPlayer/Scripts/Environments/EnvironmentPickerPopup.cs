@@ -42,6 +42,10 @@ namespace ABPlayer
         Button closeButton;
         Button filmLinkButton;
         Button codeRainButton;
+        Button optionalButton;
+        RectTransform topDivider, bottomDivider;
+        VirtualEnvironmentManager manager;
+        bool showingOptional;
         CardSlot hoveredCard;
         float warmAt, dismissAt;
         TMP_Text footerStatus;
@@ -63,6 +67,7 @@ namespace ABPlayer
             public TMP_Text Title;
             public TMP_Text Subtitle;
             public RectTransform Preview;
+            public Image Progress;
             public float Width;
             public float Hover;
         }
@@ -79,13 +84,15 @@ namespace ABPlayer
             topBar = owner;
             defaultAnchor = anchor;
 
-            var rowCounts = ComputeLayout(out currentPanelSize);
+            manager = VirtualEnvironmentManager.Instance;
+            var rowCounts = ComputeLayout(manager?.Entries, out currentPanelSize);
+            ComputeLayout(manager?.Catalog.GetOrderedEntries(), out var maxSize);
 
             host = new FloatingOverlayHost(
                 "Environment picker root",
                 "Environment picker",
                 currentPanelSize,
-                currentPanelSize,
+                maxSize,
                 sortingOrderOffset: 24,
                 captureLayer: OverlayCaptureLayers.PlaybackPopover,
                 style: cachedStyle,
@@ -95,6 +102,7 @@ namespace ABPlayer
 
             BuildBody(cachedStyle, rowCounts);
 
+            if (manager) manager.CatalogChanged += OnCatalogChanged;
             VirtualEnvironmentManager.EnvironmentChanged += OnEnvironmentStateChanged;
             VirtualEnvironmentManager.FilmLinkChanged += OnFilmLinkStateChanged;
             FixedVenueAdapter.SeatChanged += OnSeatStateChanged;
@@ -107,6 +115,7 @@ namespace ABPlayer
             var anchor = customAnchor ? customAnchor : defaultAnchor;
             dismissAt = 0f;
             hoveredCard = null;
+            if (showingOptional) ShowPage(false);
             RefreshVisuals();
             host.Open(this, player, anchor, placeAbove: true);
         }
@@ -159,9 +168,8 @@ namespace ABPlayer
             }
         }
 
-        static List<int> ComputeLayout(out Vector2 panelSize)
+        static List<int> ComputeLayout(IReadOnlyList<VirtualEnvironmentDescriptor> entries, out Vector2 panelSize)
         {
-            var entries = VirtualEnvironmentManager.Instance?.Entries;
             int count = entries?.Count ?? 0;
             // The catalog sorts fixed venues after free-screen environments. Balance
             // each group independently so adding a seat does not move the ocean cards.
@@ -188,7 +196,7 @@ namespace ABPlayer
             int rows = rowCounts.Count;
             float gridW = cols * CardWidth + (cols - 1) * CardGapX;
             float gridH = rows * CardHeight + (rows - 1) * CardGapY;
-            float width = Mathf.Clamp(gridW + PadX * 2f, 640f, 1024f);
+            float width = Mathf.Clamp(gridW + PadX * 2f, 760f, 1024f);
             float height = HeaderH + 14f + gridH + 16f + FooterH + 14f;
             panelSize = new Vector2(width, height);
             return rowCounts;
@@ -206,6 +214,13 @@ namespace ABPlayer
                 heading.font = style.cardTemplate.Title.font;
             heading.fontStyle = FontStyles.Bold;
             Box(heading.rectTransform, PadX, 14f, 140f, 34f);
+            optionalButton = PillButton(front, "可导入", () =>
+            {
+                Haptics.Click();
+                ShowPage(!showingOptional);
+            }, style, false, false, 15.5f);
+            optionalButton.name = "EnvOptional";
+            Box((RectTransform)optionalButton.transform, PadX + 106f, HeaderBtnY, 120f, HeaderBtnH);
 
             returnFreeScreenButton = PillButton(front, "返回自由屏幕", OnReturnFreeScreenClicked, style, true, false, 15.5f);
             returnFreeScreenButton.name = "EnvReturnFreeScreenButton";
@@ -229,7 +244,7 @@ namespace ABPlayer
             closeButton.name = "EnvCloseButton";
             LayoutHeaderActions(false, false);
 
-            var topDivider = Rect(front, "TopDivider");
+            topDivider = Rect(front, "TopDivider");
             Box(topDivider, PadX, HeaderH, w - PadX * 2f, 1.5f);
             Surface(topDivider, new Color(1f, 1f, 1f, 0.16f), false, null);
 
@@ -242,7 +257,7 @@ namespace ABPlayer
             RebuildCards(style, rowCounts);
 
             float footerDividerY = gridTop + gridH + 14f;
-            var bottomDivider = Rect(front, "BottomDivider");
+            bottomDivider = Rect(front, "BottomDivider");
             Box(bottomDivider, PadX, footerDividerY, w - PadX * 2f, 1.5f);
             Surface(bottomDivider, new Color(1f, 1f, 1f, 0.16f), false, null);
 
@@ -271,13 +286,50 @@ namespace ABPlayer
             Box(footerStatus.rectTransform, PadX + 280f, footerY, w - PadX * 2f - 280f, 36f);
         }
 
+        IReadOnlyList<VirtualEnvironmentDescriptor> VisibleEntries =>
+            manager ? (showingOptional ? manager.OptionalEntries : manager.Entries) : null;
+
+        void OnCatalogChanged()
+        {
+            var entries = VisibleEntries;
+            if (cardSlots.Count == entries.Count)
+            {
+                int i = 0;
+                while (i < entries.Count && cardSlots[i].EnvId == entries[i].id) i++;
+                if (i == entries.Count)
+                {
+                    RefreshVisuals(); // Transfer progress never rebuilds hit targets.
+                    return;
+                }
+            }
+            ShowPage(showingOptional && manager.OptionalEntries.Count > 0);
+        }
+
+        void ShowPage(bool optional)
+        {
+            showingOptional = optional;
+            hoveredCard = null;
+            var rows = ComputeLayout(VisibleEntries, out currentPanelSize);
+            host.SetSize(currentPanelSize);
+            float width = currentPanelSize.x - 2f * PadX;
+            float gridHeight = rows.Count * (CardHeight + CardGapY) - CardGapY;
+            float footerY = HeaderH + 14f + gridHeight + 26f;
+            Box(topDivider, PadX, HeaderH, width, 1.5f);
+            Box(cardsContainer, PadX, HeaderH + 14f, width, gridHeight);
+            Box(bottomDivider, PadX, footerY - 12f, width, 1.5f);
+            Box((RectTransform)filmLinkButton.transform, PadX, footerY, 156f, 36f);
+            Box((RectTransform)codeRainButton.transform, PadX + 166f, footerY, 102f, 36f);
+            Box(footerStatus.rectTransform, PadX + 280f, footerY, width - 280f, 36f);
+            RebuildCards(cachedStyle, rows);
+            RefreshVisuals();
+        }
+
         void RebuildCards(CatalogAppearance style, List<int> rowCounts)
         {
             cardSlots.Clear();
             Clear(cardsContainer);
 
-            var mgr = VirtualEnvironmentManager.Instance;
-            var entries = mgr != null ? mgr.Entries : null;
+            var entries = VisibleEntries;
             if (entries == null || entries.Count == 0) return;
 
             float availW = currentPanelSize.x - PadX * 2f;
@@ -290,8 +342,8 @@ namespace ABPlayer
                 if (!desc) continue;
 
                 int rowCols = rowCounts[row];
-                float cardW = (availW - (rowCols - 1) * CardGapX) / rowCols;
-                float x = col * (cardW + CardGapX);
+                float cardW = Mathf.Min(244f, (availW - (rowCols - 1) * CardGapX) / rowCols);
+                float x = (availW - rowCols * cardW - (rowCols - 1) * CardGapX) * .5f + col * (cardW + CardGapX);
                 float y = row * (CardHeight + CardGapY);
 
                 var cardRoot = Rect(cardsContainer, "EnvCard_" + desc.id);
@@ -311,6 +363,11 @@ namespace ABPlayer
                 btn.onClick.AddListener(() =>
                 {
                     Haptics.Click();
+                    if (showingOptional)
+                    {
+                        topBar?.ShowFeedback("用 USB 连接电脑，在「头显 → 场景管理」导入", 2.5f);
+                        return;
+                    }
                     if (VirtualEnvironmentManager.Instance?.SelectEnvironment(capturedId) == true)
                         ScheduleDismissAfterSelect();
                 });
@@ -387,6 +444,12 @@ namespace ABPlayer
                     Title = title,
                     Subtitle = sub
                 };
+                if (showingOptional)
+                {
+                    var bar = Rect(cardRoot, "TransferProgress");
+                    Box(bar, 10f, 68f, cardW - 20f, 4f);
+                    slot.Progress = Surface(bar, desc.accentColor, false, null);
+                }
                 cardSlots.Add(slot);
                 cardRoot.gameObject.AddComponent<CatalogHover>().Change = entered =>
                 {
@@ -488,6 +551,13 @@ namespace ABPlayer
         public void RefreshVisuals()
         {
             var mgr = VirtualEnvironmentManager.Instance;
+            if (optionalButton && mgr)
+            {
+                optionalButton.gameObject.SetActive(mgr.OptionalEntries.Count != 0);
+                optionalButton.GetComponentInChildren<TMP_Text>(true).text = showingOptional
+                    ? "返回场景" : $"可导入 · {mgr.OptionalEntries.Count}";
+                SetPillSelected(optionalButton, showingOptional);
+            }
             var current = mgr ? mgr.TargetDescriptor : null;
             string currentId = current ? current.id : VirtualEnvironmentDescriptor.PassthroughId;
             bool inVirtualEnv = current && !current.isPassthrough;
@@ -498,6 +568,19 @@ namespace ABPlayer
             for (int i = 0; i < cardSlots.Count; i++)
             {
                 var slot = cardSlots[i];
+                if (showingOptional && slot.Progress)
+                {
+                    var status = mgr.Status(mgr.Catalog.FindById(slot.EnvId));
+                    int percent = mgr.TransferPercent(slot.EnvId);
+                    slot.Progress.enabled = status == SceneAvailability.Transferring;
+                    Box(slot.Progress.rectTransform, 10f, 68f, (slot.Width - 20f) * percent / 100f, 4f);
+                    slot.Subtitle.text = status switch
+                    {
+                        SceneAvailability.Transferring => $"正在导入 · {percent}%",
+                        SceneAvailability.Invalid => "包不匹配 · 请重新导入",
+                        _ => "未下载 · 从电脑导入"
+                    };
+                }
                 bool selected = string.Equals(slot.EnvId, currentId, StringComparison.OrdinalIgnoreCase);
                 if (slot.SelectedRing) slot.SelectedRing.enabled = selected;
                 TintCard(slot);
@@ -515,7 +598,9 @@ namespace ABPlayer
 
             if (footerStatus)
             {
-                if (!inVirtualEnv)
+                if (showingOptional)
+                    footerStatus.text = "USB 连接电脑，在「头显 → 场景管理」导入";
+                else if (!inVirtualEnv)
                 {
                     footerStatus.text = "实景透视 · 实时摄像头毛玻璃";
                 }
@@ -537,6 +622,7 @@ namespace ABPlayer
 
         void OnDestroy()
         {
+            if (manager) manager.CatalogChanged -= OnCatalogChanged;
             VirtualEnvironmentManager.EnvironmentChanged -= OnEnvironmentStateChanged;
             VirtualEnvironmentManager.FilmLinkChanged -= OnFilmLinkStateChanged;
             FixedVenueAdapter.SeatChanged -= OnSeatStateChanged;

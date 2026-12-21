@@ -49,7 +49,7 @@ func TestExtractServicePreservesUserData(t *testing.T) {
 	if err != nil || !extracted {
 		t.Fatalf("first ExtractService failed: extracted=%v err=%v", extracted, err)
 	}
-	// Second call with identical zip should be a fast stamp no-op.
+	// A healthy bundle must not be rewritten or reported as changed.
 	extracted2, err := ExtractService(z, dir)
 	if err != nil || extracted2 {
 		t.Fatalf("second ExtractService should skip: extracted=%v err=%v", extracted2, err)
@@ -61,6 +61,64 @@ func TestExtractServicePreservesUserData(t *testing.T) {
 	gotDB, err := os.ReadFile(userDB)
 	if err != nil || string(gotDB) != "USER-DATA-KEEP" {
 		t.Fatalf("user library.db was modified: %q", string(gotDB))
+	}
+}
+
+func TestExtractServiceRepairsOnlyDamagedFilesWithCurrentStamp(t *testing.T) {
+	dir := t.TempDir()
+	z := buildTestZip(t, map[string]string{
+		"requirements.txt": "fastapi",
+		"run.py":           "hello",
+		"app/worker.py":    "ready",
+		"data/library.db":  "never extract",
+	})
+	extract := func(wantChange bool) {
+		t.Helper()
+		if changed, err := ExtractService(z, dir); err != nil || changed != wantChange {
+			t.Fatalf("extraction changed=%v, want %v, err=%v", changed, wantChange, err)
+		}
+	}
+	extract(true)
+	entry := filepath.Join(dir, "run.py")
+	before, err := os.Stat(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := filepath.Join(dir, "requirements.txt")
+	if err := os.Rename(req, req+".old"); err != nil {
+		t.Fatal(err)
+	}
+	// Same size, different contents. The archive stamp is still valid.
+	worker := filepath.Join(dir, "app", "worker.py")
+	if err := os.WriteFile(worker, []byte("wrong"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	extract(true)
+	extract(false)
+	for path, want := range map[string]string{req: "fastapi", worker: "ready", req + ".old": "fastapi"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("%s: got %q, %v", path, got, err)
+		}
+	}
+	if after, err := os.Stat(entry); err != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("repair rewrote a healthy file")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "data")); !os.IsNotExist(err) {
+		t.Fatalf("repair touched runtime data: %v", err)
+	}
+}
+
+func TestExtractServiceRejectsRedirectedDirectory(t *testing.T) {
+	media, root := t.TempDir(), t.TempDir()
+	dest := filepath.Join(root, "avm")
+	if err := os.Symlink(media, dest); err != nil {
+		t.Skipf("cannot create directory symlink: %v", err)
+	}
+	if _, err := ExtractService(buildTestZip(t, map[string]string{"run.py": "avm"}), dest); err == nil {
+		t.Fatal("followed a redirected service directory")
+	}
+	if files, err := os.ReadDir(media); err != nil || len(files) != 0 {
+		t.Fatalf("unexpected writes to media folder: %v %v", files, err)
 	}
 }
 

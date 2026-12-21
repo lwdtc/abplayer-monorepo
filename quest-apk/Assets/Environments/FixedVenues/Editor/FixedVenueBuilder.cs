@@ -12,7 +12,7 @@ namespace ABPlayer.Editor
     {
         const string Art = "Assets/Environments/FixedVenues/";
         const string Library = "Assets/Resources/Environments/";
-        static readonly string[] Ids = { "exhibit-07", "table-08", "on-air", "rain-crossing", "lecture-301", "starsea", "emberlake", "skyline", ScreeningRoom.Id };
+        static readonly string[] Ids = { "exhibit-07", "table-08", "on-air", "rain-crossing", "lecture-301", "starsea", "emberlake", "skyline", ScreeningRoom.Id, LastBell.Id, InkFrame.Id, AudienceHall.Id };
 
         public static void AppendVenues(VirtualEnvironmentCatalog catalog)
         {
@@ -34,6 +34,9 @@ namespace ABPlayer.Editor
                 if (id=="starsea") BakeStarsea();
                 else if (id=="emberlake") BakeEmberlake();
                 else if (id=="skyline") BakeSkyline();
+                else if (id==LastBell.Id) BakeLastBell();
+                else if (id==InkFrame.Id) BakeInk();
+                else if (id==AudienceHall.Id) BakeAudience();
                 // The .abcinema importer owns the screening room mesh.
                 else if (id!=ScreeningRoom.Id) Bake(id, surfaces, drape);
             }
@@ -181,8 +184,12 @@ namespace ABPlayer.Editor
                 adapter.panel = AddMesh(screen,Resources.GetBuiltinResource<Mesh>("Quad.fbx"));
                 adapter.panel.enabled = false;
                 adapter.panel.sharedMaterials = Array.Empty<Material>();
-                string folder = Library+name;
-                if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder(Library.TrimEnd('/'),name);
+                bool external = id == "rain-crossing";
+                string parent = external ? "Assets/Environments" : Library.TrimEnd('/');
+                string folder = parent + "/" + name;
+                if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder(parent,name);
+                if (external)
+                    adapter.bundledAmbience = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Environments/Ambience/Drizzle.ogg");
                 PrefabUtility.SaveAsPrefabAsset(room,folder+"/"+name+".prefab",out bool saved);
                 if (!saved) throw new IOException(folder);
 
@@ -212,9 +219,10 @@ namespace ABPlayer.Editor
                 d.sortOrder = order;
                 d.accentColor = accent;
                 d.transitionVeilColor = veil;
-                d.resourcesPrefabPath = "Environments/"+name+"/"+name;
+                d.SetContent(name, external ? EnvironmentContentSource.AssetBundle : EnvironmentContentSource.BuiltIn);
                 d.usesAmbientFilmTint = d.supportsFilmLink = true;
                 d.requiresFilmMirrorTexture = false;
+                d.ambienceLoop = null;
                 d.hasReverb = true;
                 d.reverbName = reverb;
                 d.reverbRoomDb = db;

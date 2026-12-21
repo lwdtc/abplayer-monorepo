@@ -1,0 +1,24 @@
+{
+    "roomOffset": { "x": 0.0, "y": 0.0, "z": 0.0 },
+    "audience": {
+        "originOffset": { "x": 0.0, "y": 0.0, "z": -0.20 },
+        "bottomY": 0.48,
+        "maxTopY": 0.85,
+        "tailMinY": 0.08,
+        "tailDrop": 0.22,
+        "pitch": 0.72,
+        "boxWidth": 0.0,
+        "lateralScale": 0.96,
+        "fontBase": 0.070,
+        "fontSlope": 0.085,
+        "fontMin": 0.128,
+        "fontMax": 0.158,
+        "faceViewer": 0.42,
+        "tiltDeg": 5.0,
+        "fillBrightness": 0.024,
+        "fillAlpha": 0.96,
+        "rimAlpha": 0.88,
+        "rimWidth": 0.011,
+        "textWhiteMix": 0.86
+    }
+}

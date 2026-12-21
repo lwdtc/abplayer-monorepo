@@ -142,7 +142,7 @@ func (a *App) renderApkSection(c *ui.Context, pal Palette) {
 	pluginStatus := a.pluginStatusLocked(c)
 	staging := a.settings.Staging()
 	canCancel := a.apkCancel != nil
-	pairing := a.pushBusy
+	pairing := a.pushBusy || a.scenes.busy
 	stage := a.apkStage
 	prog := v.apkProgress
 	showProgress := busy || (prog > 0 && (prog < 1 || headsetFeedbackVisible(c, a.apkProgressUntil)))

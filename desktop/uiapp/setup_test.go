@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -12,6 +13,7 @@ import (
 	"ab-player-desktop/internal/adb"
 	"ab-player-desktop/internal/bootstrap"
 	"ab-player-desktop/internal/config"
+	"ab-player-desktop/internal/embedded"
 	"ab-player-desktop/internal/service"
 	"ab-player-desktop/internal/spatial"
 )
@@ -27,6 +29,93 @@ func TestStartupOnlyProvisionsLibrary(t *testing.T) {
 	}
 	if got := a.runtimeManager.ServiceStatus("spatial"); got != (bootstrap.Progress{}) {
 		t.Fatal("unexpected PC 3D setup at launch", got)
+	}
+}
+
+func TestServiceSourcePickersOnlyInDevelopment(t *testing.T) {
+	a := newPairingTestApp(t)
+	a.settingsOpen, a.settingsAdvanced = true, true
+	a.settings.AvmDir, a.settings.SpatialDir = "avm-source-test", "spatial-source-test"
+	tester := ui.NewTester(a.View(), 960, 720)
+	if !tester.HasText("APK 工程") {
+		t.Fatal("advanced settings not rendered", tester.Texts())
+	}
+	for _, text := range []string{"AVM 源码", "3D 转换源码", a.settings.AvmDir, a.settings.SpatialDir} {
+		if tester.HasText(text) == embedded.HasServices() {
+			t.Fatalf("unexpected service source picker %q: %v", text, tester.Texts())
+		}
+	}
+}
+
+func TestBundledStartupRecoversAVMOffline(t *testing.T) {
+	if !embedded.HasServices() {
+		t.Skip("requires embedded services")
+	}
+	t.Setenv("ABPLAYER_DATA_DIR", t.TempDir())
+	t.Setenv("AVM_PORT", "18770")
+	t.Setenv("SPATIAL_PORT", "18790")
+	t.Setenv("UV_OFFLINE", "1")
+	t.Setenv("UV_NO_CONFIG", "1")
+	cfg, err := config.LoadDesktop(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range []NavTab{TabSpatial, TabAvm} {
+		if ok, err := unpackService(cfg, tab); err != nil || !ok {
+			t.Fatalf("first extraction: %v %v", ok, err)
+		}
+	}
+	managed := cfg.AvmDir
+	req := filepath.Join(managed, "requirements.txt")
+	if err := os.Rename(req, req+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a prior release with the movie folder saved as the source.
+	media := t.TempDir()
+	cfg.AvmDir, cfg.LibraryFolder = media, media
+	cfg.LibraryDisabled, cfg.DownloadMirrorManual = true, true
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp()
+	t.Cleanup(a.Shutdown)
+	a.autoProvisionOnStartup()
+	<-a.prepDone
+	if status := a.runtimeManager.ServiceStatus("avm"); status.Error != "" || status.Stage != "就绪" ||
+		a.settings.AvmDir != managed || a.power[TabAvm].failure != "" {
+		t.Fatalf("offline AVM preparation failed: %q %+v %+v", a.settings.AvmDir, status, a.power[TabAvm])
+	}
+	if files, err := os.ReadDir(media); err != nil || len(files) != 0 {
+		t.Fatalf("wrote into the movie folder: %v %v", files, err)
+	}
+	// Re-enable without running the startup unpack again.
+	if err := os.WriteFile(req, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.runtimeManager.EnsureServiceVenv(t.Context(), managed, "avm"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(req); err != nil || info.Size() == 0 {
+		t.Fatal("empty manifest not repaired on direct startup", err)
+	}
+	// A valid custom checkout must never receive files from the EXE.
+	if err := os.Mkdir(filepath.Join(media, "app"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"run.py", "app/cli.py", "requirements.txt"} {
+		if err := os.WriteFile(filepath.Join(media, name), []byte("custom"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	custom, err := config.LoadDesktop(true)
+	if err != nil || custom.AvmDir != media {
+		t.Fatalf("lost valid custom source: %q, %v", custom.AvmDir, err)
+	}
+	if changed, err := unpackService(custom, TabAvm); err != nil || changed {
+		t.Fatalf("unpacked into custom source: %v, %v", changed, err)
 	}
 }
 

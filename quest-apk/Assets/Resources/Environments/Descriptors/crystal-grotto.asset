@@ -20,7 +20,8 @@ MonoBehaviour:
   accentColor: {r: 0.24, g: 0.85, b: 0.92, a: 1}
   transitionVeilColor: {r: 0.025, g: 0.065, b: 0.105, a: 1}
   thumbnail: {fileID: 21300000, guid: d40aff24d16830347ba44ffa88061b16, type: 3}
-  resourcesPrefabPath: Environments/CrystalGrotto/CrystalGrotto
+  contentSource: 0
+  contentKey: CrystalGrotto
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 1
   filmMirrorSize: {x: 256, y: 144}

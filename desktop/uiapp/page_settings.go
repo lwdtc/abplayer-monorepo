@@ -11,6 +11,7 @@ import (
 	"ab-player-desktop/internal/adb"
 	"ab-player-desktop/internal/bootstrap"
 	"ab-player-desktop/internal/config"
+	"ab-player-desktop/internal/embedded"
 	"ab-player-desktop/internal/syncpush"
 )
 
@@ -211,20 +212,22 @@ func (a *App) renderSettingsOverlay(c *ui.Context, pal Palette) {
 							}
 							ui.Text(c, env.label+" Python · "+status).FontSize(11.5).TextColor(pal.TextSecondary).Tooltip(rt.Error)
 						}
-						a.renderDirRow(c, "dir-spatial", pal, "PC 3D 转换", cfg.SpatialDir, func(p string) {
-							a.mu.Lock()
-							a.settings.SpatialDir = p
-							a.mu.Unlock()
-						})
-						a.renderDirRow(c, "dir-avm", pal, "AVM 片匣", cfg.AvmDir, func(p string) {
-							a.mu.Lock()
-							a.settings.AvmDir = p
-							a.clearAvmInfoLocked()
-							a.avmOnline = false
-							a.avmMovies = nil
-							a.manualAvmToken = ""
-							a.mu.Unlock()
-						})
+						if !embedded.HasServices() {
+							a.renderDirRow(c, "dir-spatial", pal, "3D 转换源码", cfg.SpatialDir, func(p string) {
+								a.mu.Lock()
+								a.settings.SpatialDir = p
+								a.mu.Unlock()
+							})
+							a.renderDirRow(c, "dir-avm", pal, "AVM 源码", cfg.AvmDir, func(p string) {
+								a.mu.Lock()
+								a.settings.AvmDir = p
+								a.clearAvmInfoLocked()
+								a.avmOnline = false
+								a.avmMovies = nil
+								a.manualAvmToken = ""
+								a.mu.Unlock()
+							})
+						}
 						a.renderDirRow(c, "dir-abp", pal, "APK 工程", cfg.ABPlayerDir, func(p string) {
 							a.mu.Lock()
 							a.settings.ABPlayerDir = p

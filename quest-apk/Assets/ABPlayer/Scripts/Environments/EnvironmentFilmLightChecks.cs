@@ -204,7 +204,7 @@ namespace ABPlayer
                 foreach (var desc in catalog.environments)
                 {
                     if (!desc || desc.isPassthrough) continue;
-                    var prefab=Resources.Load<GameObject>(desc.resourcesPrefabPath);
+                    var prefab=EnvironmentContent.EditorPrefab(desc);
                     CheckThat(prefab,desc.id+" prefab");
                     var root=(GameObject)PrefabUtility.InstantiatePrefab(prefab,scene);
                     try
@@ -248,7 +248,8 @@ namespace ABPlayer
                             return colors;
                         }
                         bool skyline = desc.id=="skyline";
-                        bool screening = desc.id==ScreeningRoom.Id;
+                        bool screening = desc.id is ScreeningRoom.Id or AudienceHall.Id;
+                        bool inkFrame = desc.id==InkFrame.Id;
                         float house=1f, photoHouse=1f;
                         if (screening)
                             for (int step=0;step<100;step++)
@@ -433,6 +434,11 @@ namespace ABPlayer
                             Object.DestroyImmediate(rowImage);
                         }
                         CheckThat(energy>1 && peak>.0001f && direction>1,"Spatial film response in "+desc.id);
+                        if (inkFrame)
+                        {
+                            test.Stop();
+                            CheckInkAperture(camera,venue,()=>Render(false));
+                        }
                         if (desc.id=="starsea")
                         {
                             test.Stop();

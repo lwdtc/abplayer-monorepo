@@ -5,6 +5,7 @@ param(
     [switch]$BaselineCheck,
     [switch]$Release,
     [switch]$FieldDebug,
+    [string]$OutputDirectory,
     [string]$Unity = $env:UNITY_EDITOR,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$VersionBase = '1.2.0'
 )
@@ -40,8 +41,8 @@ if ($signWithReleaseCert) {
         if ($part.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked keystore paths are not allowed' }
     }
 }
+$ver = ((Get-Content -LiteralPath "$project/ProjectSettings/ProjectVersion.txt" -First 1) -split '\s+')[-1]
 if (!$Unity) {
-    $ver = ((Get-Content -LiteralPath "$project/ProjectSettings/ProjectVersion.txt" -First 1) -split '\s+')[-1]
     $Unity = Join-Path (Split-Path -Parent $root) ".toolchain/Unity/$ver/Editor/Unity.exe"
 }
 $android = Join-Path (Split-Path -Parent $Unity) 'Data/PlaybackEngines/AndroidPlayer'
@@ -164,8 +165,27 @@ try {
         $namePattern.Matches($after).Count -ne 1 -or $namePattern.Match($after).Value -cne $namePattern.Match($raw).Value) {
         throw 'versionCode or versionName changed during build'
     }
-    $out = Join-Path $project "Build/$name"
-    New-Item -ItemType Directory -Force -Path "$project/Build" | Out-Null
+    if (!$OutputDirectory) { $OutputDirectory = Join-Path $project 'Build' }
+    $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+    $out = Join-Path $OutputDirectory $name
+    $packs = Join-Path $work 'Build/ScenePacks'
+    $index = Get-Content -LiteralPath "$packs/catalog.json" -Raw -Encoding utf8 | ConvertFrom-Json
+    if (!($index.scenes | Where-Object { $_.external }) -or
+        $index.apk_version -cne $versionName -or $index.unity_version -cne $ver -or
+        $index.android_package -cne $contract.android_package -or $index.platform -cne 'quest-android' -or
+        $index.protocol_version -ne $contract.protocol_version -or
+        $index.scene_protocol_version -ne $contract.scene_protocol_version) { throw 'Scene catalog mismatch' }
+    $packOut = Join-Path $OutputDirectory "ScenePacks/$versionName"
+    New-Item -ItemType Directory -Force -Path $packOut | Out-Null
+    foreach ($entry in $index.scenes) {
+        if (!$entry.external) { continue }
+        if ($entry.id -cnotmatch '^[a-z0-9][a-z0-9-]{0,62}$') { throw 'Invalid scene ID' }
+        $file = "$($entry.id).abscene"
+        [IO.File]::Copy("$packs/$file", "$packOut/$file", $true)
+        if ((Get-FileHash -LiteralPath "$packOut/$file").Hash -ine $entry.sha256) { throw "Scene pack mismatch $file" }
+        Write-Host "Verified $packOut/$file SHA256=$($entry.sha256)"
+    }
+    [IO.File]::Copy("$packs/catalog.json", "$packOut/catalog.json", $true)
     [IO.File]::Copy($apk, $out, $true)
     $sha = (Get-FileHash -LiteralPath $out).Hash
     if ($sha -ne (Get-FileHash -LiteralPath $apk).Hash) { throw 'APK copy mismatch' }

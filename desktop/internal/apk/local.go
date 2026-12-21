@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -123,13 +124,14 @@ func (u *Updater) HasReleasePin() bool {
 
 // Verify only on demand, outside the UI and hardware polling loops. Skip
 // untrusted lookalikes even when they advertise a higher versionCode.
-func (u *Updater) VerifiedSibling(ctx context.Context, candidates []LocalAPK, pico bool, installedCode int) (LocalAPK, error) {
+func (u *Updater) VerifiedSibling(ctx context.Context, candidates []LocalAPK, pico bool, installedCode int) (*VerifiedAPK, error) {
 	if !u.HasReleasePin() {
-		return LocalAPK{}, errors.New("此桌面端未配置正式签名，请手动选择安装包")
+		return nil, errors.New("此桌面端未配置正式签名，请手动选择安装包")
 	}
+	var copyErr error
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
-			return LocalAPK{}, err
+			return nil, err
 		}
 		if !candidate.Adjacent || candidate.VersionCode <= installedCode {
 			continue
@@ -138,14 +140,28 @@ func (u *Updater) VerifiedSibling(ctx context.Context, candidates []LocalAPK, pi
 		if err != nil || !info.Mode().IsRegular() || info.Size() != candidate.Size || !info.ModTime().Equal(candidate.ModTime) {
 			continue
 		}
-		signer, err := u.signer(candidate.Path)
-		if err != nil || !strings.EqualFold(signer, u.certPin) {
+		p, err := installCopy(ctx, candidate)
+		if err != nil {
+			copyErr = err
 			continue
 		}
-		player, err := adb.InspectPlayerAPK(candidate.Path)
-		if err == nil && player.Pico == pico && player.VersionCode == candidate.VersionCode {
-			return candidate, ctx.Err()
+		signer, err := u.signer(p.InstallPath())
+		if err != nil || !strings.EqualFold(signer, u.certPin) {
+			p.Close()
+			continue
 		}
+		player, err := adb.InspectPlayerAPK(p.InstallPath())
+		if err == nil && player.Pico == pico && player.VersionCode == candidate.VersionCode && ctx.Err() == nil {
+			p.Source.Version = player.Version
+			return p, nil
+		}
+		p.Close()
 	}
-	return LocalAPK{}, errors.New("未找到通过签名校验的同目录更新包，请选择对应头显的正式版 APK")
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if copyErr != nil {
+		return nil, fmt.Errorf("准备 APK 安装副本失败: %w", copyErr)
+	}
+	return nil, errors.New("未找到通过签名校验的同目录更新包，请选择对应头显的正式版 APK")
 }

@@ -20,12 +20,14 @@ MonoBehaviour:
   accentColor: {r: 0.92, g: 0.82, b: 0.36, a: 1}
   transitionVeilColor: {r: 0.11, g: 0.15, b: 0.14, a: 1}
   thumbnail: {fileID: 21300000, guid: cbbe5adb31b7f4a47b34a582fa088413, type: 3}
-  resourcesPrefabPath: Environments/MistMeadowWheat/MistMeadowWheat
+  contentSource: 0
+  contentKey: MistMeadowWheat
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 0
   filmMirrorSize: {x: 256, y: 144}
   usesAmbientFilmTint: 1
   glassExposure: 0.85
+  ambienceLoop: {fileID: 8300000, guid: 767410d3837140d2a5495f926ebb0516, type: 3}
   hasReverb: 1
   reverbName: "\u96FE\u6C14\u9EA6\u6D6A\u8349\u539F"
   reverbRoomDb: -19.5

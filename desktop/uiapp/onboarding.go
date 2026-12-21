@@ -165,7 +165,7 @@ func (a *App) autoInstallAPK() {
 	dev := a.primaryDeviceLocked()
 	rel := a.releaseInfo
 	if !a.onboardingActiveLocked() || a.onboard.step != obInstall || a.onboard.manualAPK ||
-		!a.onboard.matchesHeadset(dev) || a.onboard.installTried || a.apkBusy || a.pushBusy || a.extPluginBusy {
+		!a.onboard.matchesHeadset(dev) || a.onboard.installTried || a.headsetBusyLocked() {
 		a.mu.Unlock()
 		return
 	}
@@ -839,7 +839,14 @@ func (a *App) onboardPageFor(c *ui.Context, pal Palette, v onboardView) onboardP
 		case connected && v.dev.Installed:
 			p.desc = "头显上已有 ABPlayer，可以继续或手动选择安装包。"
 		}
-		canReuse := !v.st.manualAPK && (adjacentAPK || !v.relLoading) && (!v.pico || v.apkResult == "")
+		canReuse := !v.st.manualAPK && (adjacentAPK || !v.relLoading)
+		if v.pico && v.apkResult != "" && v.apkProgress < 1 {
+			canReuse = canReuse && connected && v.dev.Installed && v.dev.AppCode > 0 && !v.apkBusy
+			if canReuse {
+				p.primary = "沿用已装版本"
+				p.desc = "本次安装未完成。可沿用头显上的 " + v.dev.AppVer + "，或重新选择 PICO 安装包。"
+			}
+		}
 		p.primaryOK = connected && v.dev.Installed && !v.apkBusy && (v.apkProgress == 1 || canReuse)
 		p.onPrimary = next(obLibrary)
 		p.content = func() {

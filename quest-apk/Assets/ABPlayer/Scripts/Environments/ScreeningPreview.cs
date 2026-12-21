@@ -39,14 +39,14 @@ namespace ABPlayer
                 camera.transform.position=Vector3.up*1.55f;
                 camera.fieldOfView=57;
                 camera.aspect=16f/9;
-                var meadow=Object.Instantiate(Resources.Load<GameObject>("Environments/MistMeadow/MistMeadow"));
+                var meadow=Object.Instantiate(EnvironmentContent.EditorPrefab(catalog.FindById("mist-meadow")));
                 SceneManager.MoveGameObjectToScene(meadow,scene);
                 camera.targetTexture=movie;
                 camera.Render();
                 camera.targetTexture=null;
                 Object.DestroyImmediate(meadow);
 
-                var prefab=Resources.Load<GameObject>(desc.resourcesPrefabPath);
+                var prefab=EnvironmentContent.EditorPrefab(desc);
                 CheckThat(prefab,"Screening room import failed");
                 var root=Object.Instantiate(prefab);
                 SceneManager.MoveGameObjectToScene(root,scene);
@@ -128,7 +128,7 @@ namespace ABPlayer
                 camera.transform.SetPositionAndRotation(eye,Quaternion.identity);
                 camera.aspect=16f/9;
                 camera.fieldOfView=70;
-                var lake=Object.Instantiate(Resources.Load<GameObject>("Environments/ObsidianLake/ObsidianLake"));
+                var lake=Object.Instantiate(EnvironmentContent.EditorPrefab(catalog.FindById("obsidian-lake")));
                 SceneManager.MoveGameObjectToScene(lake,scene);
                 camera.targetTexture=movie;
                 camera.Render();

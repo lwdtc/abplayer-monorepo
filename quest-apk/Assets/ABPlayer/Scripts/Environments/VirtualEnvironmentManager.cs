@@ -30,15 +30,26 @@ namespace ABPlayer
         string lastFreeScreenEnvironmentId = VirtualEnvironmentDescriptor.PassthroughId;
 
         VirtualEnvironmentDescriptor loadingDescriptor;
-        ResourceRequest prefabLoad;
+        readonly Dictionary<string, EnvironmentContent> content = new();
+        EnvironmentContent prefabLoad, activeContent;
+        EnvironmentPackages packages;
+        VirtualEnvironmentDescriptor restoreAfterScan;
+        readonly List<VirtualEnvironmentDescriptor> optionalEntries = new();
+        bool skipReveal;
+        public event Action CatalogChanged;
+        public IReadOnlyList<VirtualEnvironmentDescriptor> OptionalEntries => optionalEntries;
+        public AudioClip ActiveAmbience => activeAdapter && activeAdapter.bundledAmbience
+            ? activeAdapter.bundledAmbience : activeDescriptor?.ambienceLoop;
         bool persistOnArrival;
         const string CodeRainKey = "ABPlayer.VirtualEnvironment.CodeRain";
         public bool CodeRainEnabled { get; private set; }
 
         GameObject activeEnvironmentInstance;
         VirtualEnvironmentAdapter activeAdapter;
+        CreatorScenes.Motion creatorMotion;
         EnvironmentFilmSampler filmSampler;
         readonly EnvironmentFilmLight filmLight = new();
+        readonly EnvironmentAmbience ambience = new();
         EnvironmentScreenHole screenHole;
         VirtualEnvironmentTransition transition;
         VirtualEnvironmentGlassCapture glassCapture;
@@ -64,6 +75,7 @@ namespace ABPlayer
         public static bool IsFixedVenueDescriptor(VirtualEnvironmentDescriptor desc)
         {
             if (!desc || desc.isPassthrough) return false;
+            if (desc.Creator!=null) return desc.Creator.fixedScreen;
             if (instance && desc == instance.activeDescriptor && instance.activeAdapter)
                 return instance.activeAdapter is FixedVenueAdapter;
             if (FixedVenueAdapter.IsFixedVenueId(desc.id)) return true;
@@ -194,7 +206,8 @@ namespace ABPlayer
             initialized = true;
 
             catalog = VirtualEnvironmentCatalog.LoadOrCreateFallback();
-            orderedEntries = catalog.GetOrderedEntries();
+            packages = EnvironmentPackages.Open(ref catalog);
+            RefreshEntries();
             activeDescriptor = catalog.GetDefaultPassthrough();
             targetDescriptor = activeDescriptor;
 
@@ -225,10 +238,91 @@ namespace ABPlayer
             {
                 string savedId = PlayerPrefs.GetString(ActiveEnvPrefsKey, VirtualEnvironmentDescriptor.PassthroughId);
                 var saved = catalog.FindById(savedId);
-                if (saved && !saved.isPassthrough)
+                if (saved && saved.IsExternal && packages != null) restoreAfterScan = saved;
+                else if (saved && !saved.isPassthrough && Available(saved))
                     SelectEnvironment(saved.id, immediate: true, persist: false);
+                else if (!saved || !Available(saved))
+                    PlayerPrefs.SetString(ActiveEnvPrefsKey, activeDescriptor.id);
             }
         }
+
+        public SceneAvailability Status(VirtualEnvironmentDescriptor scene)
+        {
+            if (scene.isPassthrough) return SceneAvailability.Ready;
+            if (packages != null) return packages.Status(scene.id);
+            return scene.IsExternal && !Application.isEditor ? SceneAvailability.Missing : SceneAvailability.Ready;
+        }
+
+        public int TransferPercent(string id) => packages?.Percent(id) ?? 0;
+        bool Available(VirtualEnvironmentDescriptor scene) => scene && Status(scene) == SceneAvailability.Ready;
+
+        void RefreshEntries()
+        {
+            orderedEntries.Clear();
+            optionalEntries.Clear();
+            foreach (var scene in catalog.GetOrderedEntries())
+            {
+                var status = Status(scene);
+                if (status == SceneAvailability.Ready) orderedEntries.Add(scene);
+                else if (status != SceneAvailability.Hidden) optionalEntries.Add(scene);
+            }
+        }
+
+        readonly HashSet<string> replacedPackages = new();
+        readonly HashSet<string> tuningChangedPackages = new();
+
+        void ApplyPackageChanges()
+        {
+            RefreshEntries();
+            if (!Available(activeDescriptor) || !Available(targetDescriptor))
+                ReturnToPassthrough(immediate: true);
+            if (loadingDescriptor && !Available(loadingDescriptor)) RequestPrefab(null);
+            if (packages != null && packages.TakeReplaced(replacedPackages))
+            {
+                if (loadingDescriptor && replacedPackages.Contains(loadingDescriptor.id) && prefabLoad != activeContent)
+                    RequestPrefab(null);
+                string reloadId = targetDescriptor && replacedPackages.Contains(targetDescriptor.id) ? targetDescriptor.id
+                    : activeDescriptor && replacedPackages.Contains(activeDescriptor.id) ? activeDescriptor.id : null;
+                if (!string.IsNullOrEmpty(reloadId))
+                    ReturnToPassthrough(immediate: true, persist: false);
+                foreach (var id in replacedPackages)
+                {
+                    if (content.TryGetValue(id, out var cached))
+                    {
+                        cached.Release();
+                        content.Remove(id);
+                    }
+                }
+                if (!string.IsNullOrEmpty(reloadId) && Available(catalog.FindById(reloadId)))
+                    SelectEnvironment(reloadId, immediate: true, persist: false);
+            }
+            if (packages != null && packages.TakeTuningChanged(tuningChangedPackages) &&
+                activeDescriptor && tuningChangedPackages.Contains(activeDescriptor.id) &&
+                activeAdapter is FixedVenueAdapter liveVenue)
+            {
+                var updated = VenueTuning.LoadEffective(packages.Root, activeDescriptor, activeContent?.BundledTuningJson);
+                liveVenue.ApplyTuning(updated);
+                if (glassCapture && IsVirtualEnvironmentEffectivelyVisible && !RoomWindowsVisible)
+                    glassCapture.BeginRefresh(ResolveEyePosition());
+                Debug.Log($"[ABPlayerEnv] Hot-applied tuning for '{activeDescriptor.id}'");
+            }
+            if (restoreAfterScan)
+            {
+                var saved = restoreAfterScan;
+                restoreAfterScan = null;
+                if (Available(saved)) SelectEnvironment(saved.id, immediate: true, persist: false);
+                else PlayerPrefs.SetString(ActiveEnvPrefsKey, activeDescriptor.id);
+            }
+            CatalogChanged?.Invoke();
+        }
+
+#if UNITY_EDITOR
+        public void SetPackagesForVerification(EnvironmentPackages value)
+        {
+            packages = value;
+            ApplyPackageChanges();
+        }
+#endif
 
         public void SetCodeRainEnabled(bool enabled)
         {
@@ -240,18 +334,22 @@ namespace ABPlayer
         // gives the old request permission to change the visible scene.
         public void WarmEnvironment(VirtualEnvironmentDescriptor next)
         {
-            if (!next || next.isPassthrough || next == activeDescriptor || IsTransitioning) return;
+            if (!Available(next) || next.isPassthrough || next == activeDescriptor || IsTransitioning) return;
             RequestPrefab(next);
             if (transition && activeDescriptor && !activeDescriptor.isPassthrough && !activeDescriptor.usesRoomWindows)
                 transition.WarmStorage();
         }
 
-        void RequestPrefab(VirtualEnvironmentDescriptor next)
+        void RequestPrefab(VirtualEnvironmentDescriptor next, bool immediate = false)
         {
-            if (loadingDescriptor == next && prefabLoad != null) return;
+            if (loadingDescriptor == next && prefabLoad != null && (!immediate || next.IsExternal)) return;
+            if (prefabLoad != activeContent) prefabLoad?.Release();
+            prefabLoad = null;
             loadingDescriptor = next;
-            prefabLoad = next && !next.isPassthrough && !string.IsNullOrEmpty(next.resourcesPrefabPath)
-                ? Resources.LoadAsync<GameObject>(next.resourcesPrefabPath) : null;
+            if (!next || next.isPassthrough) return;
+            if (!content.TryGetValue(next.id, out prefabLoad))
+                content[next.id] = prefabLoad = new EnvironmentContent(next);
+            prefabLoad.Begin(packages?.Root, immediate);
         }
 
         public bool SelectEnvironment(string id, bool immediate = false, bool persist = true)
@@ -264,18 +362,23 @@ namespace ABPlayer
                 next = catalog.GetDefaultPassthrough();
             }
 
+            if (!Available(next)) return false;
+            restoreAfterScan = null;
             if (targetDescriptor == next && (!immediate || !IsTransitioning)) return false;
             if (IsFixedVenueDescriptor(next) && activeDescriptor && !IsFixedVenueDescriptor(activeDescriptor))
                 lastFreeScreenEnvironmentId = activeDescriptor.id;
             targetDescriptor = next;
             persistOnArrival = persist && !IsPreviewSession();
 
-            if (immediate || IsInPanoMode() || !transition || !Application.isPlaying)
+            skipReveal = immediate || IsInPanoMode() || !transition || !Application.isPlaying;
+            if (skipReveal)
             {
                 if (transition) transition.Stop();
-                RequestPrefab(null);
+                RequestPrefab(next == activeDescriptor ? null : next, true);
+                if (prefabLoad != null && prefabLoad.Loading) return true;
                 if (next != activeDescriptor)
-                    ApplyEnvironmentCore(next, next.isPassthrough ? null : Resources.Load<GameObject>(next.resourcesPrefabPath));
+                    ApplyEnvironmentCore(next, prefabLoad?.Prefab);
+                RequestPrefab(null);
                 FinishSelection();
                 return true;
             }
@@ -321,13 +424,13 @@ namespace ABPlayer
 
             var next = targetDescriptor;
             if (next == activeDescriptor) return false;
-            bool loading = prefabLoad != null && !prefabLoad.isDone;
+            bool loading = prefabLoad != null && prefabLoad.Loading;
             // Capture one face per frame while loading, leaving the old world
             // live. A stale or incomplete capture can never start a reveal.
-            bool needsSnapshot = !next.isPassthrough && !activeDescriptor.isPassthrough && !activeDescriptor.usesRoomWindows;
+            bool needsSnapshot = !skipReveal && !next.isPassthrough && !activeDescriptor.isPassthrough && !activeDescriptor.usesRoomWindows;
             if (needsSnapshot && !transition.PrepareSource(glassCapture, ResolveEyePosition(), loading)) return true;
             if (loading) return true;
-            var prefab = prefabLoad?.asset as GameObject;
+            var prefab = prefabLoad?.Prefab;
             if (!next.isPassthrough && !prefab)
             {
                 Debug.LogError($"[ABPlayerEnv] Failed to load '{next.id}'. Keeping '{activeDescriptor.id}'.");
@@ -338,16 +441,16 @@ namespace ABPlayer
                 return false;
             }
 
-            RequestPrefab(null);
             float transitionFloorY = ResolveFloorY(prefab);
-            bool started = transition.Begin(activeDescriptor, next,
+            bool started = !skipReveal && transition.Begin(activeDescriptor, next,
                 ResolveTransitionOriginDirection(), transitionFloorY, CodeRainEnabled);
             if (started && (activeAdapter is FixedVenueAdapter ||
-                (prefab && prefab.TryGetComponent<FixedVenueAdapter>(out _))))
+                (prefab && (next.Creator?.fixedScreen ?? prefab.TryGetComponent<FixedVenueAdapter>(out _)))))
                 SetScreenReplacement(true);
             // During a return the live world remains under the mask until it is
             // completely transparent. Enter and cross reveal the real target at once.
             if (!next.isPassthrough || !started) ApplyEnvironmentCore(next, prefab);
+            RequestPrefab(null);
             if (!started) FinishSelection();
             return true;
         }
@@ -416,7 +519,7 @@ namespace ABPlayer
             var target = !string.IsNullOrEmpty(lastFreeScreenEnvironmentId)
                 ? catalog.FindById(lastFreeScreenEnvironmentId)
                 : null;
-            if (!target || IsFixedVenueDescriptor(target))
+            if (!Available(target) || IsFixedVenueDescriptor(target))
                 target = catalog.GetDefaultPassthrough();
             return SelectEnvironment(target.id, immediate, persist);
         }
@@ -444,12 +547,13 @@ namespace ABPlayer
             // Carry the recentered seat across rooms. Each room owns its screen pose.
             Pose? seat = null;
             if (activeAdapter is FixedVenueAdapter previous && FixedVenueAdapter.IsSeated &&
-                prefab && prefab.TryGetComponent<FixedVenueAdapter>(out _))
+                prefab && (next.Creator?.fixedScreen ?? prefab.TryGetComponent<FixedVenueAdapter>(out _)))
             {
                 previous.SwitchingSeats = true;
-                seat = new Pose(previous.transform.position, previous.transform.rotation);
+                seat = new Pose(previous.SeatPosition, previous.transform.rotation);
             }
             UnloadActiveInstance();
+            activeContent = next.isPassthrough ? null : prefabLoad;
             activeDescriptor = next;
             hiddenForPano = IsInPanoMode();
 
@@ -462,13 +566,14 @@ namespace ABPlayer
                 Debug.Log($"[ABPlayerEnv] Active: {next.id} (passthrough=True)");
                 return;
             }
-            if (!prefab.TryGetComponent<FixedVenueAdapter>(out _))
+            if (!(next.Creator?.fixedScreen ?? prefab.TryGetComponent<FixedVenueAdapter>(out _)))
                 lastFreeScreenEnvironmentId = next.id;
 
             if (!next.requiresFilmMirrorTexture) filmSampler?.ReleaseMirror();
             AttachEnvironmentLayerToMainCamera();
 
             activeEnvironmentInstance = Instantiate(prefab, transform);
+            if (next.Creator?.fixedScreen==true) CreatorScenes.BindFixed(activeEnvironmentInstance);
             activeEnvironmentInstance.name = "Env_" + next.id;
             if (seat is Pose anchor)
                 activeEnvironmentInstance.transform.SetPositionAndRotation(anchor.position, anchor.rotation);
@@ -480,10 +585,16 @@ namespace ABPlayer
                 activeAdapter = activeEnvironmentInstance.GetComponentInChildren<VirtualEnvironmentAdapter>(true);
             if (!activeAdapter)
                 activeAdapter = activeEnvironmentInstance.AddComponent<GenericVirtualEnvironmentAdapter>();
+            if (next.Creator!=null)
+            {
+                activeAdapter.bundledAmbience = activeContent.CreatorLoop;
+                creatorMotion = new CreatorScenes.Motion(activeEnvironmentInstance);
+            }
 
             activeAdapter.NormalizeRenderQueuesAndLayers(EnvironmentRenderLayer);
 
-            var ctx = new EnvironmentEnterContext(next, activeEnvironmentInstance.transform, this);
+            var tuning = VenueTuning.LoadEffective(packages?.Root, next, activeContent?.BundledTuningJson);
+            var ctx = new EnvironmentEnterContext(next, activeEnvironmentInstance.transform, this, tuning);
             activeAdapter.OnEnvironmentEnter(in ctx);
             activeAdapter.OnFilmLinkChanged(filmLinkEnabled);
             // The sea can start as a dome before its window scan arrives. Keep
@@ -502,16 +613,21 @@ namespace ABPlayer
                 activeAdapter.OnEnvironmentPausedForPano(true);
             }
 
-            if (next.TryGetReverbProfile(out var reverb))
-                SpatialAudioBridge.SetEnvironmentReverb(reverb);
-            else
-                SpatialAudioBridge.ClearEnvironmentReverb();
+            ApplyVisibleReverb();
 
             glassSuppressedForWindows = RoomWindowsVisible;
             if (!hiddenForPano && glassCapture && !glassSuppressedForWindows)
                 glassCapture.BeginEnvironmentCapture(ResolveEyePosition());
             else if (glassCapture && glassSuppressedForWindows)
                 glassCapture.ReleaseRenderTextures();
+        }
+
+        void ApplyVisibleReverb()
+        {
+            if (IsVirtualEnvironmentEffectivelyVisible && activeDescriptor.TryGetReverbProfile(out var reverb))
+                SpatialAudioBridge.SetEnvironmentReverb(reverb);
+            else
+                SpatialAudioBridge.ClearEnvironmentReverb();
         }
 
         void UnloadActiveInstance()
@@ -530,11 +646,19 @@ namespace ABPlayer
                 else DestroyImmediate(activeEnvironmentInstance);
                 activeEnvironmentInstance = null;
             }
+            if (creatorMotion!=null) CreatorScenes.ClearMirror();
+            creatorMotion = null;
+            if (activeDescriptor && activeDescriptor.IsExternal) ambience.Stop();
+            activeContent?.Release();
+            activeContent = null;
         }
 
         void Update()
         {
             if (!initialized) return;
+            if (packages != null && !Application.isEditor &&
+                packages.Tick(Time.unscaledTime, EnvironmentDockButton.Instance?.Popup?.IsOpen == true, ref catalog))
+                ApplyPackageChanges();
             if (!player) player = MyVulkanSurfacePlugin.Instance;
             if (!passthroughRelight && Relighted.Instance)
                 passthroughRelight = Relighted.Instance.GetComponentInChildren<PassThroughRelight>(true);
@@ -550,6 +674,7 @@ namespace ABPlayer
                     activeEnvironmentInstance.SetActive(!inPano);
                 if (activeAdapter)
                     activeAdapter.OnEnvironmentPausedForPano(inPano);
+                ApplyVisibleReverb();
 
                 if (inPano)
                 {
@@ -563,6 +688,25 @@ namespace ABPlayer
                     glassCapture.BeginEnvironmentCapture(ResolveEyePosition());
                 }
             }
+
+            var loop = IsVirtualEnvironmentEffectivelyVisible && SpatialAudioBridge.AmbienceEnabled && !LoungeHost.IsPlayingAudio
+                ? ActiveAmbience : null;
+            if (!loop && !ambience.HasClip) return;
+            var playback = PlayerApp.GetVideoPlayerManager();
+            float volume = player ? player.PlaybackVolume : 1f;
+            if ((playback && playback.IsSuspended) || volume <= 0f)
+            {
+                ambience.Stop();
+                return;
+            }
+            bool duck = (playback && playback.HasPlaybackIntent) || (player && player.IsPlaying.Value);
+            if (activeAdapter is FixedVenueAdapter { Rooftop: { } roof } && loop)
+            {
+                // Leave the rooftop siren far beneath dialogue, then let the wind fall silent.
+                volume *= roof.AmbienceGain * (duck ? .24f : 1f);
+                duck = volume <= 0;
+            }
+            ambience.Tick(gameObject, loop, duck, volume, Time.unscaledDeltaTime, SpatialAudioBridge.AmbienceGain);
         }
 
         PlaybackLighting playbackLighting;
@@ -599,7 +743,12 @@ namespace ABPlayer
 
         void LateUpdate()
         {
-            if (!initialized || hiddenForPano) return;
+            if (!initialized) return;
+            if (hiddenForPano)
+            {
+                if (skipReveal && IsTransitioning) TickTransition();
+                return;
+            }
             bool captureBusy = IsTransitioning && TickTransition();
             if (!player) player = MyVulkanSurfacePlugin.Instance;
             var home = CatalogHomeView.Instance;
@@ -688,6 +837,15 @@ namespace ABPlayer
 
             ConfigureLighting(ref frame, activeDescriptor, playback, inViewer);
             filmLight.Tick(player, in frame, activeDescriptor.id == "emberlake");
+            frame.UnfilteredVideo = filmLight.UnfilteredVideo;
+            if (creatorMotion!=null)
+            {
+                bool playingFilm = hasVideo && player && player.IsPlaying.Value;
+                float seconds = hasVideo && player ? player.PositionMs*.001f : 0;
+                CreatorScenes.Publish(in frame, playingFilm, seconds,
+                    hasVideo && player ? Mathf.Max(0,player.currentTrackedDurationMs*.001f) : 0);
+                creatorMotion.Tick(in frame,playingFilm,seconds);
+            }
             if (activeAdapter)
                 activeAdapter.OnEnvironmentFrame(in frame);
 
@@ -733,7 +891,8 @@ namespace ABPlayer
             if (envRoot.TryGetComponent(out FixedVenueAdapter venue)) floorY = headPos.y - FixedVenueAdapter.EyeHeight;
             else if (envRoot.TryGetComponent(out VirtualEnvironmentAdapter envAdapter) && envAdapter.MinimumEyeHeight > 0f)
                 floorY = Mathf.Min(floorY, headPos.y - envAdapter.MinimumEyeHeight);
-            envRoot.SetPositionAndRotation(new Vector3(headPos.x, floorY, headPos.z), yaw);
+            Vector3 offset = venue ? yaw * venue.RoomOffset : Vector3.zero;
+            envRoot.SetPositionAndRotation(new Vector3(headPos.x, floorY, headPos.z) + offset, yaw);
             if (venue) venue.AlignControls();
             envRoot.localScale = Vector3.one;
         }
@@ -770,12 +929,28 @@ namespace ABPlayer
             return net != null && net.Connections != null && net.Connections.IsPreview;
         }
 
-        void OnDisable() => filmLight.Dispose();
+        void OnEnable()
+        {
+            if (initialized && instance == this) ApplyVisibleReverb();
+        }
+
+        void OnDisable()
+        {
+            ambience.Stop();
+            filmLight.Dispose();
+            if (instance == this) SpatialAudioBridge.ClearEnvironmentReverb();
+        }
 
         void OnDestroy()
         {
             SetScreenReplacement(false);
+            RequestPrefab(null);
             UnloadActiveInstance();
+            if (catalog && catalog.environments.Exists(d=>d && d.Creator!=null))
+            {
+                foreach (var scene in catalog.environments) if (scene && scene.Creator!=null) Destroy(scene);
+                Destroy(catalog);
+            }
             filmSampler?.Dispose();
             filmSampler = null;
             if (mainCamera && mainCameraAddedLayerMask != 0)

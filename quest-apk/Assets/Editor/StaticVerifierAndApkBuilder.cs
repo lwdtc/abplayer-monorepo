@@ -268,6 +268,9 @@ namespace ABPlayer.Editor
                 "table-08",
                 "on-air",
                 "rain-crossing",
+                LastBell.Id,
+                InkFrame.Id,
+                AudienceHall.Id,
                 "lecture-301",
                 "starsea",
                 "emberlake",
@@ -281,14 +284,31 @@ namespace ABPlayer.Editor
                 if (envCatalog.FindById(reqId) == null)
                     throw new Exception($"VirtualEnvironmentCatalog is missing required environment '{reqId}'");
             }
+            ScenePackBuilder.Validate(envCatalog);
+            if (!envCatalog.FindById("rain-crossing").IsExternal)
+                throw new InvalidDataException("Rain Crossing must ship as an external package");
+            foreach (var (id, name) in new[] { ("rain-crossing", "Drizzle"), (LastBell.Id, "LastBell"), ("emberlake", "Hearth"),
+                ("pelagic", "Deep"), ("mist-meadow", "Breeze"), ("mist-meadow-wheat", "Breeze") })
+            {
+                var environment = envCatalog.FindById(id);
+                var loop = environment.IsExternal
+                    ? EnvironmentContent.EditorPrefab(environment).GetComponent<VirtualEnvironmentAdapter>().bundledAmbience
+                    : environment.ambienceLoop;
+                if (!loop || loop.name != name || loop.channels != 2 || loop.length < 30f ||
+                    loop.loadType != AudioClipLoadType.CompressedInMemory || loop.preloadAudioData ||
+                    !loop.loadInBackground || !environment.TryGetReverbProfile(out _))
+                    throw new Exception($"Invalid ambience, import settings or reverb for '{id}'");
+            }
+            if (envCatalog.FindById("pelagic-mr").ambienceLoop || envCatalog.GetDefaultPassthrough().ambienceLoop)
+                throw new Exception("Room windows and passthrough should be quiet");
             foreach (var envDesc in envCatalog.environments)
             {
                 if (!envDesc || envDesc.isPassthrough) continue;
                 if (!envDesc.thumbnail)
                     throw new Exception($"Virtual environment '{envDesc.id}' is missing its thumbnail sprite");
-                var envPrefab = Resources.Load<GameObject>(envDesc.resourcesPrefabPath);
+                var envPrefab = EnvironmentContent.EditorPrefab(envDesc);
                 if (!envPrefab)
-                    throw new Exception($"Virtual environment '{envDesc.id}' missing Resources prefab '{envDesc.resourcesPrefabPath}'");
+                    throw new Exception($"Virtual environment '{envDesc.id}' missing prefab '{EnvironmentContent.EditorPath(envDesc)}'");
                 if (!envPrefab.GetComponentInChildren<VirtualEnvironmentAdapter>(true))
                     throw new Exception($"Virtual environment '{envDesc.id}' prefab is missing a VirtualEnvironmentAdapter component");
                 if (envDesc.id == ScreeningRoom.Id)
@@ -297,6 +317,39 @@ namespace ABPlayer.Editor
                     if (!room || !room.room || !room.panel || room.panel.transform.localPosition != ScreeningRoom.Centre ||
                         !envDesc.TryGetReverbProfile(out var reverb) || reverb.Decay >= .25f)
                         throw new Exception("Screening room screen or acoustic profile missing");
+                }
+                if (envDesc.id == AudienceHall.Id)
+                {
+                    if (!envDesc.IsExternal || !envDesc.usesAmbientFilmTint || !envDesc.supportsFilmLink ||
+                        envDesc.requiresFilmMirrorTexture || !envDesc.TryGetReverbProfile(out _))
+                        throw new InvalidDataException("Audience must be an external fixed venue");
+                    AudienceChecks.CheckVenue(envPrefab);
+                    AudienceChecks.Verify();
+                }
+                if (envDesc.id == InkFrame.Id)
+                {
+                    if (!envDesc.IsExternal || !envDesc.supportsFilmLink || !envDesc.usesAmbientFilmTint ||
+                        envDesc.requiresFilmMirrorTexture) throw new InvalidDataException("InkFrame isolation");
+                    ScenePackBuilder.CheckInkFrame(envPrefab);
+                    InkFrame.CheckSignals();
+                }
+                if (envDesc.id == LastBell.Id)
+                {
+                    if (!envDesc.IsExternal || !envDesc.usesAmbientFilmTint || !envDesc.supportsFilmLink ||
+                        envDesc.requiresFilmMirrorTexture) throw new InvalidDataException("Rooftop must be an external fixed venue");
+                    ScenePackBuilder.CheckRooftop(envPrefab);
+                    var first = new LastBell.Moment(0,5400000);
+                    var mid = new LastBell.Moment(3108001,5400000);
+                    var danger = new LastBell.Moment(5194000,5400000);
+                    var fracture = new LastBell.Moment(5256000,5400000);
+                    var end = new LastBell.Moment(5400000,5400000);
+                    var live = new LastBell.Moment(12000,0);
+                    if (first.Seconds!=5400 || mid.Seconds!=2292 || mid.Approach<=first.Approach ||
+                        danger.Approach<=mid.Approach || danger.Dusk<=mid.Dusk || danger.Split!=0 ||
+                        Mathf.Abs(fracture.Split-.5f)>.001f || end.Seconds!=0 || end.Split!=1 || end.Wind!=0 ||
+                        live.Seconds!=-1 || live.Split!=0 || new LastBell.Moment(9400,10000).Split!=0 ||
+                        new LastBell.Moment(9950,10000).Split<.99f)
+                        throw new InvalidDataException("Rooftop countdown, credits or live fallback mismatch");
                 }
                 if (envDesc.id == "skyline")
                 {
@@ -699,7 +752,7 @@ namespace ABPlayer.Editor
                 RecycleExistingPath(Path.Combine(gradleLauncherBuild, "outputs/apk", variant));
                 RecycleExistingPath(Path.Combine(gradleLauncherBuild, "intermediates/incremental", "package" + capVariant));
                 Debug.Log($"[ApkBuilder] Building {PlayerSettings.GetApplicationIdentifier(android)} -> {apkPath}");
-                report = BuildPipeline.BuildPlayer(opts);
+                report = ScenePackBuilder.BuildPlayer(opts, BuildDir);
             }
             finally
             {
@@ -809,6 +862,7 @@ namespace ABPlayer.Editor
                 e.FullName.IndexOf("midas_v21_small_256", StringComparison.OrdinalIgnoreCase) >= 0))
                 throw new InvalidDataException("Unexpected Windows DLL, x86_64 plugin, or retired MiDaS asset leaked into Android APK");
             var requiredPlayer = new HashSet<string> { "Lcom/abplayer/xr/PlayerAPI;", "Lcom/abplayer/xr/VideoOutput;",
+                "Lcom/abplayer/xr/LoungeMedia;",
                 "Lcom/abplayer/xr/HardwareFrames;", "Lcom/abplayer/xr/NativeDepthPipeline;",
                 "Lcom/abplayer/xr/AbPlayerActivity;", "Lcom/abplayer/xr/ExternalLaunchParser;", "Lcom/abplayer/xr/BiliAccountBridge;",
                 "Lcom/abplayer/xr/BiliWebLoginBridge;",

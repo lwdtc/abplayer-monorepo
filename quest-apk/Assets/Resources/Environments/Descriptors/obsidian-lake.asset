@@ -20,7 +20,8 @@ MonoBehaviour:
   accentColor: {r: 0.28, g: 0.92, b: 0.68, a: 1}
   transitionVeilColor: {r: 0.018, g: 0.045, b: 0.055, a: 1}
   thumbnail: {fileID: 21300000, guid: 851ee34a6246a9a4c818e1320676ee46, type: 3}
-  resourcesPrefabPath: Environments/ObsidianLake/ObsidianLake
+  contentSource: 0
+  contentKey: ObsidianLake
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 1
   filmMirrorSize: {x: 384, y: 216}

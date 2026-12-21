@@ -823,7 +823,16 @@ namespace ABPlayer
 
         public void SeekToPositionMs(long targetMs)
         {
-            if (!CanSeek || PlaybackError != null || targetMs < 0) return;
+            if (!CanSeek) return;
+            SeekTrackToMs(targetMs);
+        }
+
+        // PlayerAPI also supports a zero-position restart for non-seekable VOD.
+        internal void RestartFromBeginning() => SeekTrackToMs(0L);
+
+        void SeekTrackToMs(long targetMs)
+        {
+            if (PlaybackError != null || targetMs < 0) return;
             ClearNativeSubtitleCues();
             if (!IsAndroidPlayer) desktopGeneration++;
             onDeviceDepth?.NotifySeekOrDiscontinuity();

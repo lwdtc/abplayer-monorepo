@@ -21,7 +21,8 @@ MonoBehaviour:
   accentColor: {r: 0.32, g: 0.91, b: 0.92, a: 1}
   transitionVeilColor: {r: 0.01, g: 0.055, b: 0.12, a: 1}
   thumbnail: {fileID: 21300000, guid: 2b81fd58afa02d44a94a059fbe771b4c, type: 3}
-  resourcesPrefabPath: Environments/Pelagic/Sea
+  contentSource: 0
+  contentKey: Pelagic
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 0
   filmMirrorSize: {x: 256, y: 144}

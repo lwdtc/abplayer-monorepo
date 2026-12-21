@@ -21,6 +21,19 @@ $apk = Join-Path $dist 'ABPlayer-Release.apk'
 if ((Get-FileHash -LiteralPath $apk).Hash -ne (Get-FileHash -LiteralPath "$root/quest-apk/Build/ABPlayer-Release.apk").Hash) {
     throw 'Signed APK copy mismatch'
 }
+$packSource = Join-Path $root "quest-apk/Build/ScenePacks/$VersionBase+$code"
+$packDest = Join-Path $dist "ScenePacks/$VersionBase+$code"
+$catalog = Get-Content -LiteralPath "$packSource/catalog.json" -Raw -Encoding utf8 | ConvertFrom-Json
+if ($catalog.apk_version -cne "$VersionBase+$code") { throw 'Scene pack version mismatch' }
+New-Item -ItemType Directory -Force -Path $packDest | Out-Null
+foreach ($entry in $catalog.scenes) {
+    if (!$entry.external) { continue }
+    if ($entry.id -cnotmatch '^[a-z0-9][a-z0-9-]{0,62}$') { throw 'Invalid scene ID' }
+    $name = "$($entry.id).abscene"
+    [IO.File]::Copy("$packSource/$name", "$packDest/$name", $true)
+    if ((Get-FileHash -LiteralPath "$packDest/$name").Hash -ine $entry.sha256) { throw "Scene pack copy mismatch $name" }
+}
+[IO.File]::Copy("$packSource/catalog.json", "$packDest/catalog.json", $true)
 $previousTestApk = $env:ABPLAYER_TEST_SIGNED_APK
 Push-Location "$root/desktop"
 try {

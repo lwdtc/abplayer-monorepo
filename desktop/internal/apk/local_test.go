@@ -1,13 +1,16 @@
 package apk
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"ab-player-desktop/internal/adb"
 	"ab-player-desktop/internal/config"
 	"ab-player-desktop/internal/testapk"
 )
@@ -73,15 +76,20 @@ func TestVerifiedSibling(t *testing.T) {
 	u := NewUpdater()
 	u.certPin = strings.Repeat("a", 64)
 	u.signer = func(path string) (string, error) {
-		if filepath.Base(path) == "unsigned.apk" {
+		player, err := adb.InspectPlayerAPK(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if player.VersionCode == 32 {
 			return strings.Repeat("b", 64), nil
 		}
 		return u.certPin, nil
 	}
 	got, err := u.VerifiedSibling(t.Context(), candidates, false, 0)
-	if err != nil || got.Name != "new.apk" {
+	if err != nil || got.Source.Name != "new.apk" {
 		t.Fatal("expected highest trusted build", got, err)
 	}
+	defer got.Close()
 	for _, tc := range []struct {
 		pico bool
 		code int
@@ -95,13 +103,119 @@ func TestVerifiedSibling(t *testing.T) {
 	if _, err := u.VerifiedSibling(ctx, candidates, false, 0); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancel ignored", err)
 	}
-	got.Adjacent = false
-	if _, err := u.VerifiedSibling(t.Context(), []LocalAPK{got}, false, 0); err == nil {
+	remembered := got.Source
+	remembered.Adjacent = false
+	if _, err := u.VerifiedSibling(t.Context(), []LocalAPK{remembered}, false, 0); err == nil {
 		t.Fatal("accepted remembered path")
 	}
 	u.certPin = ""
 	if _, err := u.VerifiedSibling(t.Context(), candidates, false, 0); err == nil {
 		t.Fatal("unattended install without a trusted pin")
+	}
+}
+
+func TestVerifiedCopyIsInstalledUnchanged(t *testing.T) {
+	for _, tc := range []struct {
+		name, lib string
+		download  bool
+	}{{"Quest.apk", questLib, false}, {"PICO.apk.1", picoLib, false}, {"download.apk", questLib, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			original := filepath.Join(dir, tc.name)
+			testapk.Write(t, original, config.DefaultAppID, 42, tc.lib)
+			want, err := os.ReadFile(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u := NewUpdater()
+			u.certPin = strings.Repeat("a", 64)
+			var signedPath string
+			u.signer = func(path string) (string, error) {
+				signedPath = path
+				if path == original || filepath.Ext(path) != ".apk" {
+					t.Fatal("not an independent install path", path)
+				}
+				// Simulate the downloader replacing the original in place just
+				// after signature verification. A hard link would change too.
+				if err := os.WriteFile(original, []byte("replaced"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return u.certPin, nil
+			}
+			var verified *VerifiedAPK
+			if tc.download {
+				sum, err := sha256File(original)
+				if err != nil {
+					t.Fatal(err)
+				}
+				verified, err = u.VerifiedDownload(t.Context(), original, &ReleaseAsset{SHA256: sum})
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var scanner LocalScanner
+				pico := tc.lib == picoLib
+				verified, err = u.VerifiedSibling(t.Context(), scanner.scan(dir, "", "").For(pico), pico, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := verified.InstallPath()
+			if path != signedPath || verified.Source.Path != original {
+				t.Fatal("lost source or installed a different file")
+			}
+			if runtime.GOOS == "windows" {
+				if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+					f.Close()
+					t.Error("verified copy still writable")
+				}
+				if err := os.Rename(path, path+".other"); err == nil {
+					t.Error("verified copy could be renamed")
+				}
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Error("installer did not receive verified bytes", err)
+			}
+			if err := verified.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Error("installation left a copy behind", err)
+			}
+			if got, err := os.ReadFile(original); err != nil || string(got) != "replaced" {
+				t.Error("installer modified the user's download")
+			}
+		})
+	}
+}
+
+func TestVerifiedSiblingDiscardsRejectedAndCanceledCopies(t *testing.T) {
+	dir := t.TempDir()
+	testapk.Write(t, filepath.Join(dir, "update.apk"), config.DefaultAppID, 42, picoLib)
+	var scanner LocalScanner
+	candidates := scanner.scan(dir, "", "").Pico
+	u := NewUpdater()
+	u.certPin = strings.Repeat("a", 64)
+	for _, canceled := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		var copyPath string
+		u.signer = func(path string) (string, error) {
+			copyPath = path
+			if canceled {
+				cancel()
+				return u.certPin, nil
+			}
+			return "", errors.New("invalid")
+		}
+		_, err := u.VerifiedSibling(ctx, candidates, true, 41)
+		cancel()
+		if err == nil || errors.Is(err, context.Canceled) != canceled || copyPath == "" {
+			t.Fatal(canceled, err, copyPath)
+		}
+		if _, err := os.Stat(copyPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("rejected copy left behind", err)
+		}
 	}
 }
 
@@ -132,9 +246,10 @@ func TestLocalReleaseFolder(t *testing.T) {
 	for _, pico := range []bool{false, true} {
 		matches := snapshot.For(pico)
 		got, err := NewUpdater().VerifiedSibling(t.Context(), matches, pico, 0)
-		if err != nil || got.VersionCode != matches[0].VersionCode {
+		if err != nil || got.Source.VersionCode != matches[0].VersionCode {
 			t.Fatalf("pico=%t, matches=%v, err=%v", pico, matches, err)
 		}
-		t.Logf("pico=%t, selected %s (%s) from %d matching packages", pico, got.Name, got.Version, len(matches))
+		defer got.Close()
+		t.Logf("pico=%t, selected %s (%s) from %d matching packages", pico, got.Source.Name, got.Source.Version, len(matches))
 	}
 }

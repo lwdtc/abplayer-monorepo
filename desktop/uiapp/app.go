@@ -167,6 +167,8 @@ type App struct {
 	extProvidersBusy   bool
 	extProvidersErr    string
 	extPluginBusy      bool
+	scenes             scenePanel
+	lastSceneDir       string
 	extPluginOK        bool
 	extPluginStatus    string
 	cloudSecrets       syncpush.RemoteSecretMap
@@ -402,17 +404,10 @@ func (a *App) startLibrary() {
 }
 
 func unpackService(cfg config.Settings, tab NavTab) (bool, error) {
-	if !embedded.HasServices() {
-		return false, nil
-	}
-	dir, name, data := cfg.SpatialDir, "spatial", embedded.SpatialZip
 	if tab == TabAvm {
-		dir, name, data = cfg.AvmDir, "avm", embedded.AvmZip
+		return bootstrap.EnsureServiceFiles(cfg.AvmDir, "avm")
 	}
-	if !strings.EqualFold(filepath.Clean(dir), filepath.Join(config.AppDataDir(), "services", name)) {
-		return false, nil // explicit source checkout
-	}
-	return embedded.ExtractService(data, dir)
+	return bootstrap.EnsureServiceFiles(cfg.SpatialDir, "spatial")
 }
 
 // Shutdown cleanly stops background pollers, pairing tunnels, and child server processes.
@@ -1374,7 +1369,7 @@ func (a *App) CancelAPKDownload() {
 
 func (a *App) downloadAndInstallReleaseAPK(expectedSerial string) {
 	a.mu.Lock()
-	if a.apkBusy || a.pushBusy || a.extPluginBusy {
+	if a.headsetBusyLocked() {
 		a.mu.Unlock()
 		return
 	}
@@ -1440,6 +1435,10 @@ func (a *App) downloadAndInstallReleaseAPK(expectedSerial string) {
 			a.mu.Unlock()
 			a.invalidate()
 		})
+		var verified *apk.VerifiedAPK
+		if err == nil {
+			verified, err = a.apkUpdater.VerifiedDownload(ctx, apkPath, rel.APKAsset)
+		}
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				a.mu.Lock()
@@ -1455,16 +1454,19 @@ func (a *App) downloadAndInstallReleaseAPK(expectedSerial string) {
 			a.setNotice("err", err.Error())
 			return
 		}
+		defer verified.Close()
 		a.mu.Lock()
 		a.apkCancel = nil
 		a.mu.Unlock()
-		a.installAPKToSerial(context.Background(), serial, apkPath, 0.75)
+		if ctx.Err() == nil {
+			a.installAPKToSerial(context.Background(), serial, verified.InstallPath(), 0.75)
+		}
 	}()
 }
 
 func (a *App) installLocalAPK(apkPath string, expected *adb.Device, remember bool) {
 	a.mu.Lock()
-	if a.apkBusy || a.pushBusy || a.extPluginBusy {
+	if a.headsetBusyLocked() {
 		a.mu.Unlock()
 		return
 	}
@@ -1475,12 +1477,23 @@ func (a *App) installLocalAPK(apkPath string, expected *adb.Device, remember boo
 		return
 	}
 	var candidates []apk.LocalAPK
-	if !remember && a.apkUpdater.HasReleasePin() {
+	if !remember {
+		// A hardware poll can replace the list between rendering and clicking.
+		// A stale button must never turn into an unchecked manual file pick.
+		found := false
 		for _, local := range a.localAPKs.For(dev.IsPico()) {
-			if local.Adjacent && local.Path == apkPath {
-				candidates = []apk.LocalAPK{local}
+			if local.Path == apkPath {
+				found = true
+				if local.Adjacent && a.apkUpdater.HasReleasePin() {
+					candidates = []apk.LocalAPK{local}
+				}
 				break
 			}
+		}
+		if !found {
+			a.mu.Unlock()
+			a.setNotice("warn", "安装包列表已变化，请重新选择")
+			return
 		}
 	}
 	a.startLocalAPKLocked(*dev, apkPath, remember, candidates)
@@ -1526,6 +1539,9 @@ func (a *App) startLocalAPKLocked(dev adb.Device, apkPath string, remember bool,
 				minCode = dev.AppCode
 			}
 			chosen, err := a.apkUpdater.VerifiedSibling(ctx, candidates, pico, minCode)
+			if err == nil {
+				defer chosen.Close()
+			}
 			a.mu.Lock()
 			a.apkCancel = nil
 			current := a.primaryDeviceLocked()
@@ -1536,11 +1552,12 @@ func (a *App) startLocalAPKLocked(dev adb.Device, apkPath string, remember bool,
 				a.apkLastResult = "头显已变化，已取消安装"
 			case err != nil:
 				a.apkLastResult = err.Error()
-			case automatic && current.Installed && current.AppCode >= chosen.VersionCode:
+			case automatic && current.Installed && current.AppCode >= chosen.Source.VersionCode:
 				a.apkLastResult = "头显已安装相同或更高版本，无需重复安装"
 			default:
-				a.apkLocalSource = &chosen
-				apkPath = chosen.Path
+				source := chosen.Source
+				a.apkLocalSource = &source
+				apkPath = chosen.InstallPath()
 			}
 			ready := a.apkLocalSource != nil
 			a.mu.Unlock()
@@ -1567,7 +1584,7 @@ func apkFileFilters() []mygo.FileFilter {
 func (a *App) PickLocalAPKAndInstall() {
 	a.mu.Lock()
 	win, dev := a.win, a.primaryDeviceLocked()
-	blocked := dev == nil || a.apkBusy || a.pushBusy || a.extPluginBusy
+	blocked := dev == nil || a.headsetBusyLocked()
 	if !blocked && a.onboardingActiveLocked() && a.onboard.step == obInstall {
 		// A delayed GitHub response must not start an install behind the picker.
 		a.onboard.installTried = true

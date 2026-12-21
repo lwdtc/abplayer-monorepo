@@ -101,8 +101,10 @@ namespace ABPlayer.Editor
                 if (Dot(face,norm[a]+norm[b]+norm[c])<0) (c,b)=(b,c);
                 index.Add(a); index.Add(b); index.Add(c);
             }
+            partial void CaptureLightmapChart(int first,int cols,int rows);
             void Stitch(int first,int cols,int rows)
             {
+                CaptureLightmapChart(first,cols,rows);
                 for(int j=0;j<rows;j++)
                 for(int i=0;i<cols;i++)
                 {

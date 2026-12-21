@@ -22,6 +22,7 @@ namespace ABPlayer
 
         Material filter;
         RenderTexture sourceGrid, current, previous;
+        internal RenderTexture UnfilteredVideo => valid && !sampledPhoto ? sourceGrid : null;
         Texture source;
         string session, track;
         int layout, buffers;

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$SkipExport, [switch]$SkipTests, [switch]$Release)
+param([switch]$SkipExport, [switch]$SkipTests, [switch]$Release, [string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $pin = [string]$env:ABPLAYER_RELEASE_CERT_SHA256 -replace '[:\s]', ''
 if (($Release -or $pin) -and $pin -notmatch '^[a-fA-F0-9]{64}$') {
@@ -7,7 +7,9 @@ if (($Release -or $pin) -and $pin -notmatch '^[a-fA-F0-9]{64}$') {
 }
 $root = Split-Path -Parent $PSScriptRoot
 $oldCgo = $env:CGO_ENABLED
-$stage = Join-Path $root ("desktop/dist/.build-" + [guid]::NewGuid().ToString('N'))
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $root 'desktop/dist' }
+$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$stage = Join-Path $OutputDirectory (".build-" + [guid]::NewGuid().ToString('N'))
 Push-Location (Join-Path $root 'desktop')
 try {
     if (-not $SkipExport) {
@@ -31,8 +33,9 @@ try {
     # Always audit the actual executable, even when reusing existing embed inputs.
     py -3 -B "$PSScriptRoot/export_services.py" --verify-exe $exe
     if ($LASTEXITCODE -ne 0) { throw "Embedded bundle verification failed ($LASTEXITCODE)" }
-    [IO.File]::Move($exe, (Join-Path $root 'desktop/dist/ABPlayer-Desktop.exe'), $true)
-    Get-FileHash -LiteralPath dist/ABPlayer-Desktop.exe -Algorithm SHA256 | Format-List
+    $out = Join-Path $OutputDirectory 'ABPlayer-Desktop.exe'
+    [IO.File]::Move($exe, $out, $true)
+    Get-FileHash -LiteralPath $out -Algorithm SHA256 | Format-List
 } finally {
     $env:CGO_ENABLED = $oldCgo
     Pop-Location

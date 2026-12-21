@@ -23,6 +23,16 @@
 
 > **关于电脑 3D 转换**：只有在你开启「PC 3D 转换」或下载 3D 模型时，才需要支持 CUDA 的 NVIDIA 显卡并下载对应组件（模型权重不随安装包自带）。下载慢时可在设置里切换下载镜像。
 
+## 在电脑上管理 Quest 场景
+
+安装或更新后，先在 Quest 里打开一次 ABPlayer。用 USB 连接电脑，进入桌面端「头显 → 场景管理 → 管理场景」。电脑会以宫格显示这台头显当前已有的场景。
+
+- 点右上角唯一的「导入场景包」，可一次选择一个或多个 `.abscene` 场景包（如「对街巨幕」的 `rain-crossing.abscene`、「世界末日倒计时」的 `last-bell.abscene`、「漫画格世界」的 `ink-frame.abscene`、「弹幕观众席」的 `danmaku-audience.abscene`，或同目录带 `user-*.json` 的创作者场景），桌面端会自动识别对应场景并完成导入或热替换。头显「环境 → 可导入」里会显示缩略图和传输进度，校验通过后卡片回到固定银幕区。导入后可拔线离线使用。
+- 「世界末日倒计时」的电子钟显示当前视频的剩余时长，直播或时长未知时显示横线。播放器没有通用片尾字幕标记，暂以最后 4%（最多 150 秒）估计片尾起点。拖动进度可重看彗星裂解。风声和远处的警报受「环境声」开关控制，放映中减弱，裂解时淡出。
+- 「漫画格世界」保留黑白分镜和中央彩色银幕。开启弹幕后，支持的片源会在两侧各显示至多一条对话，离开场景后恢复原样。关闭「电影氛围联动」可单独关掉拟声字和集中线。响度突增触发「ドン」，持续约两秒的较强低频触发「ゴゴゴゴ」，剧烈切镜触发集中线。低频只能粗略估计紧张感。
+- 删除外置包会释放头显空间，重新导入即可恢复。删除内置场景会隐藏卡片，APK 体积不变，点「恢复」可找回。删除正在使用的场景会回到透视，透视始终保留。
+- 场景目录由 APK 清单定义；只要 Unity 版本和场景协议未变，后续更新单个 `.abscene` 外置包可直接替换导入，无需重打 APK。当前 Quest 包不用于 PICO。
+
 ## 目前还不完善的地方
 
 现在已经可以稳定用来看日常 2D / 3D 视频和图片，但还有一些明确短板，会在后续版本逐步补齐：
@@ -70,3 +80,7 @@
 ## 开发者构建
 
 源码分为 [Windows 桌面](desktop/)、[AVM](services/avm/)、[Spatial](services/spatial/) 和 [Quest Unity 工程](quest-apk/)。按 [AGENTS.md](AGENTS.md) 准备独立数据目录后，可运行 `pwsh -NoProfile -File scripts/build_desktop.ps1` 和 `pwsh -NoProfile -File scripts/build_apk.ps1` 构建开发包；正式签名构建见 [发布说明](docs/blueprint/WAVE-3-PERF-UX-AND-RELEASE.md) 与 `scripts/build_release.ps1 -LocalSigning`。
+
+Quest 构建会在 APK 旁生成 `ScenePacks/<版本名>/`，包含原生 Android AssetBundle（扩展名 `.abscene`）和 `catalog.json`。分发时保留目录结构即可让电脑端优先打开对应目录。清单中的场景 ID、Unity 版本与协议随 APK 固定，但官方外置 `.abscene` 的字节数与 SHA256 不再与 APK 强绑定——不涉及新接口或 Unity 升级时，可单独重打 `.abscene` 并直接替换导入（传输时按本次文件自身 SHA256 校验完整性）。更换 Unity 或适配器序列化结构后须成套重建。场景格式变更同步更新 `contracts/schema_version.json` 的 `scene_protocol_version` 及两端校验常量。
+
+新增场景时将描述和缩略图留在目录中，按 `contentSource` 选择内置或外置。外置预制体放在 `Assets/Environments/<contentKey>/<contentKey>.prefab`，专属音频挂在适配器上。构建器会拒绝跨包资源引用。编辑器 PlayMode 直接读取源资产。要单独检查实际包，将 `ABPLAYER_SCENE_PACK_DIR` 指向版本目录，用 `scripts/unity_batch.py` 调用 `ABPlayer.Editor.ScenePackBuilder.VerifyPacks`。

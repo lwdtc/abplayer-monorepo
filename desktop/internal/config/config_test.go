@@ -148,6 +148,60 @@ func TestLastPairingPersistsAcrossReload(t *testing.T) {
 	}
 }
 
+func TestBundledServicePathsRecoverOnlyInvalidOverrides(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ABPLAYER_DATA_DIR", root)
+	cfg, err := LoadDesktop(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultAVM, defaultSpatial := cfg.AvmDir, cfg.SpatialDir
+	media, custom := t.TempDir(), t.TempDir()
+	cfg.AvmDir, cfg.SpatialDir = media, custom
+	cfg.LibraryFolder = media
+	cfg.AvmDbPath = filepath.Join(root, "avm", "existing.db")
+	cfg.SpatialCacheDir = filepath.Join(root, "cache")
+	cfg.SpatialModelsDir = filepath.Join(root, "models")
+	cfg.LibraryDisabled = true
+	if err := os.Mkdir(filepath.Join(custom, "spatial_3d_server"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"spatial_3d_server/app.py", "requirements.txt"} {
+		if err := os.WriteFile(filepath.Join(custom, name), []byte("custom"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if dev, err := LoadDesktop(false); err != nil || dev.AvmDir != media {
+		t.Fatalf("development override lost: %q, %v", dev.AvmDir, err)
+	}
+	got, err := LoadDesktop(true)
+	if err != nil || got.AvmDir != defaultAVM || got.SpatialDir != custom {
+		t.Fatalf("wrong service selection: %q %q, %v", got.AvmDir, got.SpatialDir, err)
+	}
+	var saved Settings
+	raw, err := os.ReadFile(SettingsPath())
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved.AvmDir != defaultAVM ||
+		saved.SpatialDir != custom || saved.AvmDbPath != cfg.AvmDbPath || saved.LibraryFolder != media ||
+		saved.SpatialCacheDir != cfg.SpatialCacheDir || saved.SpatialModelsDir != cfg.SpatialModelsDir ||
+		saved.DesktopID != cfg.DesktopID || !saved.LibraryDisabled {
+		t.Fatalf("migration did not preserve unrelated settings: %v", err)
+	}
+	// A dependency list on its own is not an AVM or Spatial checkout.
+	cfg.AvmDir, cfg.SpatialDir = custom, custom
+	if err := os.Rename(filepath.Join(custom, "spatial_3d_server"), filepath.Join(custom, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadDesktop(true); err != nil || got.AvmDir != defaultAVM || got.SpatialDir != defaultSpatial {
+		t.Fatalf("accepted an unrelated directory: %q %q, %v", got.AvmDir, got.SpatialDir, err)
+	}
+}
+
 func TestBundledStagingKeepsSeparateIdentityAndStorage(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("ABPLAYER_DATA_DIR", root)

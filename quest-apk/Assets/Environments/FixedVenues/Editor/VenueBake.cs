@@ -121,6 +121,7 @@ namespace ABPlayer.Editor
         struct Triangle
         {
             public Vector3 a, b, c, centroid;
+            public int source;
             public bool Intersects(Vector3 p, Vector3 d)
             {
                 var h=Cross(d,c);
@@ -137,7 +138,7 @@ namespace ABPlayer.Editor
             }
         }
 
-        sealed class Occluders
+        sealed partial class Occluders
         {
             readonly Occluders leftChild, rightChild;
             readonly Triangle[] tris;

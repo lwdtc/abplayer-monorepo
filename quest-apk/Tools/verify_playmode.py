@@ -289,9 +289,27 @@ def serve(root, counts, replay_id=None, preset=None, role=None):
                 else:
                     return self.json({"code": -400})
                 return self.json({"code": 0, "data": {"rpid": 99999}})
+            if self.path == "/api/v1/modes/books/comic/progress":
+                progress = json.loads(body)
+                if progress.get("chapterId") != "old/1" or progress.get("pageIndex") != 4:
+                    return self.send_error(400)
+                counts["loungeProgress"] += 1
+                return self.send_error(501)
             if self.path == "/api/v1/play":
                 request = json.loads(body)
                 clip = request["id"]
+                if request.get("source") == "records":
+                    if request == dict(id="single", source="records", episodeIndex=0, extra=dict(key="track")):
+                        counts["loungeTrack"] += 1
+                    elif request == dict(id="lp", source="records", episodeIndex=7, routeId="side-a", episodeId="a/7",
+                                         extra=dict(artist="Artist", key="album")):
+                        counts["loungeAlbum"] += 1
+                    else:
+                        return self.send_error(400)
+                    return self.json(dict(audioOnly=True, mediaKind="audio", streamType="progressive",
+                                          audioUrl="/m/audio", streamUrl="/m/audio", title="试音",
+                                          headers={"Authorization": "invalid", "Cookie": "invalid"},
+                                          lyrics=dict(url="/api/v1/modes/records/lyrics?id=a%2F7")))
                 counts["externalPlay:" + clip] += 1
                 if clip == "15":
                     quality = request.get("quality", "HD")
@@ -605,7 +623,33 @@ def serve(root, counts, replay_id=None, preset=None, role=None):
                 return self.json(dict(code=0, data=dict(live_status=1,playurl_info=dict(
                     playurl=dict(g_qn_desc=labels, stream=[stream])))))
             if parsed.path == "/api/v1/modes":
-                return self.json({"modes": [dict(id="clips", name="Clips", isVertical=True)]})
+                return self.json({"modes": [dict(id="clips", name="Clips", isVertical=True),
+                                              dict(id="books", name="书架", group="read_listen", capabilities=["comic", "search"]),
+                                              dict(id="records", name="唱片", group="read_listen", capabilities=["music"])]})
+            if parsed.path in ("/api/v1/modes/books/channels", "/api/v1/modes/records/channels"):
+                return self.json({"channels": [dict(id="first", title="推荐")]})
+            if parsed.path == "/api/v1/modes/books/feed" and query.get("channel") == ["first"]:
+                return self.json(dict(shelves=[dict(items=[dict(id="work", title="夜读", extra=dict(key="work"))])]))
+            if parsed.path == "/api/v1/modes/books/detail" and query.get("id") == ["work"]:
+                return self.json(dict(card=dict(id="work", title="夜读"), readingMode="page", readingDirection="rtl",
+                                      routes=[dict(id="edition", episodes=[dict(id="old/1", title="第一话", index=0, extra=dict(key="page"))])]))
+            if parsed.path == "/api/v1/modes/books/pages":
+                if (query.get("id") != ["work"] or query.get("chapterId") != ["old/1"] or query.get("chapterIndex") != ["0"] or
+                        query.get("routeId") != ["edition"] or json.loads(query["extra"][0]) != dict(key="page")):
+                    return self.send_error(400)
+                return self.json(dict(chapterId="old/1", pages=[dict(index=i, url="/media/a.jpg?lounge=1") for i in range(12)]))
+            if parsed.path == "/media/a.jpg" and "lounge" in query:
+                if self.headers.get("Accept") != "image/jpeg, image/png":
+                    return self.send_error(406)
+                counts["loungeImages"] += 1
+            if parsed.path == "/api/v1/modes/records/feed":
+                return self.json(dict(items=[dict(id="lp", title="唱片", mediaKind="album"),
+                                             dict(id="single", title="单曲", mediaKind="track", extra=dict(key="track"))]))
+            if parsed.path == "/api/v1/modes/records/detail" and query.get("id") == ["lp"]:
+                return self.json(dict(card=dict(id="lp"), routes=[dict(id="side-a", episodes=[
+                    dict(index=7, id="a/7", title="第七曲", extra=dict(artist="Artist", key="album"))])]))
+            if parsed.path == "/api/v1/modes/records/lyrics" and query.get("id") == ["a/7"]:
+                return self.json(dict(format="lrc", lrc="[00:00.05]歌词", tlyric="[00:00.05]译文"))
             if parsed.path == "/api/v1/auth/status":
                 return self.json({"modes": {}})
             if parsed.path == "/api/v1/modes/clips/channels":
@@ -646,7 +690,7 @@ def serve(root, counts, replay_id=None, preset=None, role=None):
                                       "more": (19, 26, "retry"), "retry": (26, 32, "tail"),
                                       "tail": (32, 38, "")}[cursor]
                 cards = [dict(id=str(i), title=f"Clip {i}", author="Fixture", avatar="/media/a.jpg", totalEpisodes=3 if i == 0 else 0,
-                              cover="/api/cover/17") for i in range(start, stop)]
+                              isLive=i == 36, cover="/api/cover/17") for i in range(start, stop)]
                 return self.json(dict(items=cards, hasMore=bool(after), nextCursor=after))
             if re.match(r"/api/(movies|cover)/107374182[56]\b", parsed.path):
                 counts["pcFolderLeak"] += 1
@@ -1003,6 +1047,11 @@ def serve(root, counts, replay_id=None, preset=None, role=None):
                 name = bvid_to_name.get(bvid, "plain")
                 dur = 28 if not replay_id and name == "plain" else 8
                 origin = f"http://127.0.0.1:{18791 if replay_id else self.server.server_port}"
+                if bvid == "BV1cache4k01":
+                    q = 120 if qn_req == "120" else 122
+                    return self.json({"code": 0, "data": {"dash": {"video": [
+                        {"id": q, "width": 3840, "height": 2160, "codecid": 12,
+                         "baseUrl": f"{origin}/bili-media/plain/{q}.mp4"}]}}})
                 if bvid == "BV1v1p4k0001":
                     if (not is_logged_in or "try_look" in query or
                             query.get("fnval") != ["4048"] or query.get("fourk") != ["1"] or
@@ -1141,6 +1190,8 @@ def serve(root, counts, replay_id=None, preset=None, role=None):
                     "cover": origin + "/media/a.jpg",
                     "episodes": [
                         {"id": 78001, "aid": 5000001, "cid": 6000001, "bvid": "BV1pgc000001", "title": "1", "long_title": "第一话 启程", "duration": 28000, "cover": origin + "/media/a.jpg"},
+                        {"id": 78012, "aid": 5000012, "cid": 6000012, "title": "2", "long_title": "第二话 空间",
+                         "section_type": 1, "badge": "预告", "show_title": "第2集预告", "duration": 31000},
                         {"id": 78002, "aid": 5000002, "cid": 6000002, "bvid": "BV1pgc000002", "title": "2", "long_title": "第二话 空间", "duration": 28000, "cover": origin + "/media/a.jpg"},
                     ],
                     "section": [
@@ -1174,6 +1225,22 @@ def serve(root, counts, replay_id=None, preset=None, role=None):
                 counts["bili_ogv_playview"] += 1
                 counts["bili_pgc_playurl"] += 1
                 origin = f"http://127.0.0.1:{18791 if replay_id else self.server.server_port}"
+                if query.get("ep_id") == ["78001"] and "try_look" not in query:
+                    if (query.get("cid") != ["6000001"] or query.get("bvid") != ["BV1pgc000001"] or
+                            query.get("season_id") != ["48001"] or query.get("qn") != ["129"]):
+                        return self.send_error(400, "Wrong PGC episode or initial quality")
+                    return self.json({"code": 0, "data": {"video_info": {"dash": {"video": [
+                        {"id": q, "width": 3840, "height": 2160, "codecid": 12, "codecs": "hev1.1.6.L150.90",
+                         "baseUrl": f"{origin}/bili-media/plain/{q}.mp4"} for q in (122, 120)]}}}})
+                if query.get("ep_id") == ["78002"] and "try_look" not in query:
+                    # A cached enhancement and even a mislabeled low-res 120
+                    # must not hide the playable standard 4K response on v2.
+                    return self.json({"code": 0, "data": {"video_info": {
+                        "quality": 122,
+                        "dash": {"video": [{"id": 122, "width": 3840, "height": 2160, "frameRate": "60", "codecid": 12,
+                                            "baseUrl": f"{origin}/bili-media/plain/122.mp4"},
+                                           {"id": 120, "width": 852, "height": 480, "codecid": 7,
+                                            "baseUrl": f"{origin}/bili-media/plain/32.mp4"}]}}}})
                 return self.json({"code": 0, "data": {"video_info": {
                     "timelength": 28000,
                     "support_formats": [
@@ -1213,6 +1280,11 @@ def serve(root, counts, replay_id=None, preset=None, role=None):
                         ],
                     },
                 }
+                if (parsed.path.endswith("/v2/playurl") and query.get("ep_id") == ["78002"] and
+                        query.get("cid") == ["6000002"] and query.get("qn") == ["120"] and "try_look" not in query):
+                    payload_info["dash"]["video"].append({
+                        "id": 120, "width": 3840, "height": 2160, "codecid": 12, "codecs": "hev1.1.6.L150.90",
+                        "baseUrl": f"{origin}/bili-media/plain/120-sup.mp4"})
                 return self.json({"code": 0, "result": {"video_info": payload_info} if parsed.path.endswith("/v2/playurl") else payload_info})
             if parsed.path == "/x/web-interface/card":
                 mid_str = (query.get("mid", ["0"])[0] or "0").strip()
@@ -1609,7 +1681,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--unity", required=True, type=Path)
     parser.add_argument("--scratch", required=True, type=Path, help="dedicated disposable directory for media and logs")
-    parser.add_argument("--suite", choices=("all", "catalog", "appearance"), default="all")
+    parser.add_argument("--suite", choices=("all", "catalog", "appearance", "lounge"), default="all")
     parser.add_argument("--xr", choices=["stage3", "tour", "left", "hand", "motion", "presentation", "relight", "formats", "avm-only", "blocked-ray", "panel-sweep", "player-contract", "ui-audit", "guided-audit"])
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[1]
@@ -1678,6 +1750,9 @@ def main():
         if not result.get("sceneUnchanged"):
             print("PlayMode report did not confirm an unchanged authored scene")
             return 1
+        if args.suite == "lounge":
+            return 0 if result["passed"] and all(counts[k] for k in
+                ("loungeTrack", "loungeAlbum", "loungeImages", "loungeProgress")) else 1
         if args.suite == "appearance":
             return 0 if result["passed"] else 1
         ok = counts["avmTickets"] >= 4 and counts["avmStateMismatch"] == 0 and counts["playlistFinished"] == 1 and all(counts[k] for k in

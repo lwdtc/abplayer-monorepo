@@ -120,6 +120,64 @@ func TestSpaceProInstallGuide(t *testing.T) {
 	}
 }
 
+func TestStaleInstallChoiceDoesNotBecomeAManualPick(t *testing.T) {
+	a := newPairingTestApp(t)
+	dev := swanDevice()
+	a.devices = []adb.Device{dev}
+	a.settings.TargetDeviceSerial = dev.Serial
+	a.localAPKs.Pico = []apk.LocalAPK{{Path: "current.apk", Adjacent: true}}
+	a.installLocalAPK("previous.apk", &dev, false)
+	if a.apkBusy || !strings.Contains(a.notice, "安装包列表已变化") {
+		t.Fatal("stale direct install bypassed sibling selection", a.notice)
+	}
+}
+
+func TestSpaceProCanExplicitlyReuseInstalledVersionAfterRejectedUpdate(t *testing.T) {
+	a := newPairingTestApp(t)
+	a.settings.OnboardingDone = false
+	dev := swanDevice()
+	dev.Installed, dev.AppVer, dev.AppCode = true, "1.2.5+34", 34
+	a.devices = []adb.Device{dev}
+	a.settings.TargetDeviceSerial = dev.Serial
+	a.onboard = onboardState{step: obInstall, serial: dev.Serial, pico: true, installTried: true, skipLibrary: true}
+	a.localAPKs.Pico = []apk.LocalAPK{{Name: "PICO.apk", Version: "1.2.5+35", VersionCode: 35, Adjacent: true}}
+	a.apkTargetSerial, a.apkTargetPico = dev.Serial, true
+	a.apkLastResult = "未找到通过签名校验的同目录更新包"
+	a.releaseLoading = true
+	page := func() onboardPage { return a.onboardPageFor(nil, Palette{}, a.onboardSnapshot()) }
+	if p := page(); !p.primaryOK || p.primary != "沿用已装版本" || !strings.Contains(p.desc, dev.AppVer) {
+		t.Fatal("no explicit choice to keep current version", p.primary, p.desc)
+	}
+	a.apkBusy = true
+	if page().primaryOK {
+		t.Fatal("advanced during verification")
+	}
+	a.apkBusy = false
+	a.devices[0].Installed = false
+	if page().primaryOK {
+		t.Fatal("advanced without an installation")
+	}
+	a.devices[0].Installed = true
+	a.devices[0].AppCode = 0
+	if page().primaryOK {
+		t.Fatal("advanced with an unknown version")
+	}
+	a.devices[0] = dev
+	a.onboard.manualAPK = true
+	if page().primaryOK {
+		t.Fatal("bypassed an explicit reinstall")
+	}
+	a.onboard.manualAPK = false
+	screen := ui.NewTester(a.View(), 820, 540)
+	if !screen.HasText(a.apkLastResult) || screen.HasText("在线下载") {
+		t.Fatal("lost verification warning or offered Quest download", screen.Texts())
+	}
+	click(t, screen, "沿用已装版本")
+	if a.onboard.step != obLibrary || a.apkBusy || a.apkProgress != 0 {
+		t.Fatal("reuse must advance without claiming an installation")
+	}
+}
+
 func TestHeadsetPageSwitchesLocalAPKAndKeepsDesktopUpdates(t *testing.T) {
 	a := newPairingTestApp(t)
 	a.tab = TabSync

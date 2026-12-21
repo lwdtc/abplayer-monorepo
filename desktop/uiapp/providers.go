@@ -22,7 +22,7 @@ func (a *App) setPluginSuccessLocked(status string) {
 func (a *App) PickProviderAPKAndInstall() {
 	a.mu.Lock()
 	win, dev := a.win, a.primaryDeviceLocked()
-	blocked := a.settings.Staging() || dev == nil || a.apkBusy || a.pushBusy || a.extPluginBusy
+	blocked := a.settings.Staging() || dev == nil || a.headsetBusyLocked()
 	a.mu.Unlock()
 	if blocked {
 		return
@@ -46,7 +46,7 @@ func (a *App) PickProviderAPKAndInstall() {
 
 func (a *App) installProviderAPK(apkPath, expectedSerial string) {
 	a.mu.Lock()
-	if a.settings.Staging() || a.apkBusy || a.pushBusy || a.extPluginBusy {
+	if a.settings.Staging() || a.headsetBusyLocked() {
 		a.mu.Unlock()
 		return
 	}
@@ -153,7 +153,7 @@ func (a *App) OpenProviderAuth(packageID, label string) {
 	}
 	a.mu.Lock()
 	dev := a.primaryDeviceLocked()
-	if a.settings.Staging() || dev == nil || a.apkBusy || a.pushBusy || a.extPluginBusy {
+	if a.settings.Staging() || dev == nil || a.headsetBusyLocked() {
 		a.mu.Unlock()
 		return
 	}
@@ -211,7 +211,7 @@ func (a *App) UninstallProvider(packageID, label string) {
 	}
 	a.mu.Lock()
 	dev := a.primaryDeviceLocked()
-	if a.settings.Staging() || dev == nil || a.apkBusy || a.pushBusy || a.extPluginBusy {
+	if a.settings.Staging() || dev == nil || a.headsetBusyLocked() {
 		a.mu.Unlock()
 		return
 	}

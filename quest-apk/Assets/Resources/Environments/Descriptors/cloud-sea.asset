@@ -20,7 +20,8 @@ MonoBehaviour:
   accentColor: {r: 0.98, g: 0.68, b: 0.44, a: 1}
   transitionVeilColor: {r: 0.13, g: 0.08, b: 0.1, a: 1}
   thumbnail: {fileID: 21300000, guid: 408f94397c1abe14db308dec451eada7, type: 3}
-  resourcesPrefabPath: Environments/CloudSea/CloudSea
+  contentSource: 0
+  contentKey: CloudSea
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 1
   filmMirrorSize: {x: 256, y: 144}

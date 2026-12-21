@@ -47,12 +47,22 @@ namespace ABPlayer.Editor
                 d.subtitle=room?"房间透视 · 无墙面时进入穹顶":"海底观景舱 · 黄铜与胡桃木";
                 d.sortOrder=room?2:3;
                 d.usesRoomWindows=room;
-                d.resourcesPrefabPath=Prefab;
+                d.SetContent("Pelagic");
                 d.accentColor=room?new Color(.32f,.91f,.92f):new Color(.22f,.71f,1f);
                 d.transitionVeilColor=new Color(.01f,.055f,.12f);
                 d.supportsFilmLink=true; d.usesAmbientFilmTint=true;
                 d.requiresFilmMirrorTexture=false;
                 d.glassExposure=1f;
+                d.ambienceLoop = room ? null : AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Environments/Ambience/Deep.ogg");
+                d.hasReverb = !room;
+                if (!room)
+                {
+                    d.reverbName = "海底观景舱";
+                    d.reverbRoomDb = -23f;
+                    d.reverbDecay = .48f;
+                    d.reverbDampHz = 3300f;
+                    d.reverbSize = 1.12f;
+                }
                 string png=Base+"Thumbnails/"+id+".png";
                 Review(prefab,d,png);
                 AssetDatabase.ImportAsset(png,ImportAssetOptions.ForceSynchronousImport);

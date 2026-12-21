@@ -20,7 +20,8 @@ MonoBehaviour:
   accentColor: {r: 0.86, g: 0.91, b: 0.99, a: 1}
   transitionVeilColor: {r: 0.05, g: 0.07, b: 0.11, a: 1}
   thumbnail: {fileID: 0}
-  resourcesPrefabPath: 
+  contentSource: 0
+  contentKey: ""
   supportsFilmLink: 0
   requiresFilmMirrorTexture: 0
   filmMirrorSize: {x: 256, y: 144}

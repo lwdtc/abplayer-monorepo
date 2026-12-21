@@ -20,12 +20,14 @@ MonoBehaviour:
   accentColor: {r: 0.39, g: 0.77, b: 1, a: 1}
   transitionVeilColor: {r: 0.046, g: 0.087, b: 0.12, a: 1}
   thumbnail: {fileID: 21300000, guid: f5cb1ebfb8dc9c84f88ca8bced203418, type: 3}
-  resourcesPrefabPath: Environments/RainCrossing/RainCrossing
+  contentSource: 1
+  contentKey: RainCrossing
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 0
   filmMirrorSize: {x: 256, y: 144}
   usesAmbientFilmTint: 1
   glassExposure: 1
+  ambienceLoop: {fileID: 0}
   hasReverb: 1
   reverbName: "\u4E34\u7A97\u9910\u5EA7"
   reverbRoomDb: -25

@@ -194,8 +194,39 @@ namespace ABPlayer
         double deadline, nextClock;
         static bool IsAndroidPlayer => Application.platform == RuntimePlatform.Android;
 
+        // Reserve the future playback tags without changing the visible track, clock or audio.
+        PlaybackSourceDescriptor adjacentDescriptor;
+        string adjacentContent, adjacentSession, adjacentTrack;
+
+        internal void PrepareAdjacent(PlaybackSourceDescriptor descriptor, string content, long positionMs)
+        {
+            if (!IsAndroidPlayer || !HasFrame || !string.IsNullOrEmpty(secondaryTrack) ||
+                !descriptor.Seekable || descriptor.IsBilibiliLive || string.IsNullOrEmpty(content) ||
+                content.Contains((char)31)) return;
+            adjacentSession = Guid.NewGuid().ToString("N");
+            adjacentTrack = Guid.NewGuid().ToString("N");
+            adjacentContent = content;
+            adjacentDescriptor = descriptor;
+            if (!CallPlayerApi("PrepareSecondaryDescriptor", descriptor.ToNativeJson(), content,
+                    adjacentSession, adjacentTrack, positionMs, 0, true))
+                ForgetAdjacent();
+        }
+
+        internal void CancelAdjacentPreload()
+        {
+            if (adjacentDescriptor != null && IsAndroidPlayer) CallPlayerApi("CancelAdjacentPreload");
+            ForgetAdjacent();
+        }
+
+        void ForgetAdjacent()
+        {
+            adjacentDescriptor = null;
+            adjacentContent = adjacentSession = adjacentTrack = null;
+        }
+
         public void StopSession()
         {
+            ForgetAdjacent();
             _panoModeController?.TryExitPanoMode();
             if (panoRequested) DisablePanoMode();
             if (panoOverlay) FinishPanoExit();
@@ -208,6 +239,7 @@ namespace ABPlayer
 
         internal void BeginSelection(string content)
         {
+            if (adjacentContent != content) ForgetAdjacent();
             if (panoRequested || panoOverlay) StopSession();
             if (IsAndroidPlayer) CallPlayerApi("BeginSelection", content ?? "");
             ClearPlayback();
@@ -259,6 +291,7 @@ namespace ABPlayer
 
         void StartPlayback(string url, string contentId, string session, IReadOnlyDictionary<string,string> headers = null, long startPositionMs = 0)
         {
+            ForgetAdjacent();
             string track = Guid.NewGuid().ToString("N");
             ClearPlayback();
             CurrentTrackId = track;
@@ -305,7 +338,11 @@ namespace ABPlayer
 
         void StartPlaybackDescriptor(PlaybackSourceDescriptor descriptor, string contentId, string session, long startPositionMs = 0)
         {
-            string track = Guid.NewGuid().ToString("N");
+            bool useAdjacent = string.IsNullOrEmpty(session) && adjacentDescriptor != null &&
+                ReferenceEquals(descriptor, adjacentDescriptor) && contentId == adjacentContent;
+            string track = useAdjacent ? adjacentTrack : Guid.NewGuid().ToString("N");
+            if (useAdjacent) session = adjacentSession;
+            ForgetAdjacent();
             ClearPlayback();
             ActiveDescriptor = descriptor;
             CurrentTrackId = track;

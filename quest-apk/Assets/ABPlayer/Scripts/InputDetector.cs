@@ -95,20 +95,28 @@ namespace ABPlayer.Interaction
 
         private void HandleBackPress(ABPlayer.ViewModel vm, bool isFeed)
         {
-            if (CommonData.IsPanelGrabActive) return;
+            TryHandleBackPress(vm, isFeed, alwaysNotifyEvent: true);
+        }
+
+        private bool TryHandleBackPress(ABPlayer.ViewModel vm, bool isFeed, bool alwaysNotifyEvent)
+        {
+            if (CommonData.IsPanelGrabActive) return false;
             if (vm?.SettingsOverlayOpen.Value == true)
             {
                 if (ABPlayer.SettingsPanelView.Instance?.DismissModal() != true) vm.NavigateBack();
-                return;
+                return true;
             }
-            OnControllerBButtonPressed?.Invoke();
+            if (alwaysNotifyEvent) OnControllerBButtonPressed?.Invoke();
             var home = ABPlayer.CatalogHomeView.Instance;
-            if (isFeed && home && home.Drawer && home.Drawer.CommentsOpen && home.Drawer.DismissStep()) return;
-            if (!isFeed && home != null && home.IsPhotoOpen && playbackBar && playbackBar.CloseAdjustment()) return;
-            if (!isFeed && home != null && home.CloseTopOverlay()) return;
-            if (!isFeed && ABPlayer.SettingsPanelView.Instance != null && ABPlayer.SettingsPanelView.Instance.DismissModal()) return;
-            if (isFeed && playbackBar && playbackBar.CloseAdjustment()) return;
-            vm?.NavigateBack();
+            bool handled = false;
+            if (isFeed && home && home.Drawer && home.Drawer.CommentsOpen && home.Drawer.DismissStep()) handled = true;
+            else if (!isFeed && home != null && home.IsPhotoOpen && playbackBar && playbackBar.CloseAdjustment()) handled = true;
+            else if (!isFeed && home != null && home.CloseTopOverlay()) handled = true;
+            else if (!isFeed && ABPlayer.SettingsPanelView.Instance != null && ABPlayer.SettingsPanelView.Instance.DismissModal()) handled = true;
+            else if (isFeed && playbackBar && playbackBar.CloseAdjustment()) handled = true;
+            else if (vm != null && vm.NavigateBack()) handled = true;
+            if (!alwaysNotifyEvent && handled) OnControllerBButtonPressed?.Invoke();
+            return handled;
         }
 
         private void Update()
@@ -119,6 +127,28 @@ namespace ABPlayer.Interaction
                 !vm.SettingsOverlayOpen.Value;
             var common = CommonData.Instance;
             RefreshControllerTrackingStates(common);
+            if (LoungeHost.IsReadingComic && !CommonData.IsPanelGrabActive && vm?.SettingsOverlayOpen.Value != true)
+            {
+                if (owner != Source.None)
+                {
+                    if (leftGesture.pressed) CancelOwner(ref leftGesture);
+                    if (rightGesture.pressed) CancelOwner(ref rightGesture);
+                    owner = Source.None;
+                }
+                if (OVRInput.GetDown(OVRInput.Button.Two, OVRInput.Controller.Touch) ||
+                    OVRInput.GetDown(OVRInput.Button.Four, OVRInput.Controller.Touch))
+                {
+                    HandleBackPress(vm, isFeed);
+                    return;
+                }
+                Vector2 lStick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, OVRInput.Controller.LTouch);
+                Vector2 rStick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick, OVRInput.Controller.RTouch);
+                bool mod = IsSwitchModifierHeld(common, out _, out _);
+                LoungeHost.HandleThumbstick(lStick, rStick, mod, Mathf.Min(Time.unscaledDeltaTime, 1f / 30f));
+                ResetFistControl();
+                if (common != null) SampleBackWave(common, vm, isFeed, allowBackWave: true);
+                return;
+            }
             var player = MyVulkanSurfacePlugin.Instance;
             bool inPano = isFeed && player && player.IsPanoMode.Value;
             var pano = inPano ? CommonData.GetPanoModeController() : null;
@@ -235,6 +265,7 @@ namespace ABPlayer.Interaction
             }
 
             if (common == null) return;
+            SampleFistControl(common, isFeed, OVRManager.hasInputFocus);
             SampleGesture(ref leftGesture, true, common.leftHand, common.leftController, common.leftHandRayInteractor, common.leftControllerRayInteractor);
             SampleGesture(ref rightGesture, false, common.rightHand, common.rightController, common.rightHandRayInteractor, common.rightControllerRayInteractor);
             SampleBackWave(common, vm, isFeed);
@@ -507,6 +538,12 @@ namespace ABPlayer.Interaction
             bool usingHand = handAllowed && hand != null && hand.isActiveAndEnabled && hand.IsConnected && hand.GetPointerPose(out pose);
             if (usingHand)
             {
+                if (ShouldSuppressHandPinch(left))
+                {
+                    if (gesture.pressed) CancelOwner(ref gesture);
+                    else gesture.blocked = true;
+                    return;
+                }
                 pressed = hand.GetFingerIsPinching(Oculus.Interaction.Input.HandFinger.Index);
             }
             else if (ctrlTracked && controller != null && controller.TryGetPointerPose(out pose))
@@ -794,6 +831,7 @@ namespace ABPlayer.Interaction
         private void CancelInputs()
         {
             leftWave = rightWave = default;
+            ResetFistControl();
             if (owner != Source.None) GestureCancelled?.Invoke();
             owner = Source.None;
             ActiveGestureRay = null;

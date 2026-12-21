@@ -104,6 +104,8 @@ namespace ABPlayer
         public string ResumeRouteId = "";
         public int ResumeEpisodeIndex;
         public int ResumePositionSec;
+        public int ResumePageIndex;
+        public string ReadingMode, ReadingDirection, ExtraJson;
         public readonly List<ExternalRouteInfo> Routes = new();
     }
 
@@ -122,6 +124,7 @@ namespace ABPlayer
         public bool IsVertical;
         public int Episode;
         public int TotalEpisodes;
+        public string MediaKind, Album, Entitlement, Artist;
     }
 
     internal sealed class ExternalQrStartResult
@@ -151,7 +154,7 @@ namespace ABPlayer
     /// Supports gateway password login (/login cookie) and direct Bearer token auth.
     /// Credentials are strictly scoped to the active endpoint's exact origin.
     /// </summary>
-    internal sealed class ExternalSourceClient
+    internal sealed partial class ExternalSourceClient
     {
         const int MaxCachedItems = 1024;
         readonly ExternalSourceStore store;
@@ -164,9 +167,12 @@ namespace ABPlayer
         string qualityMode;
         int cachedStoreVersion = -1;
 
-        public ExternalSourceClient(ExternalSourceStore store)
+        readonly bool lounge;
+
+        public ExternalSourceClient(ExternalSourceStore store, bool lounge = false)
         {
             this.store = store;
+            this.lounge = lounge;
         }
 
         public void ClearCache()
@@ -306,6 +312,22 @@ namespace ABPlayer
                     req.SetRequestHeader(hName, hVal);
                 yield return req.SendWebRequest();
 
+                if (lounge && ep != store.ActiveEndpoint)
+                {
+                    done(null, 0, "媒体源已变更，请重新选择");
+                    yield break;
+                }
+                if (lounge && (req.responseCode == 401 || req.responseCode == 403))
+                {
+                    JObject auth = null;
+                    try { auth = JObject.Parse(req.downloadHandler.text); } catch (JsonException) { }
+                    if ((string)auth?["code"] == "need_login" || (string)auth?["action"] == "login")
+                    {
+                        done(auth, req.responseCode, LoungeError(auth, "请进入插件登录"));
+                        yield break;
+                    }
+                }
+
                 if ((req.responseCode == 401 || req.responseCode == 403) && attempt == 0)
                 {
                     if (ep.Kind == ExternalEndpointKind.LocalBoundService)
@@ -359,11 +381,11 @@ namespace ABPlayer
                 if (req.responseCode < 200 || req.responseCode >= 300)
                 {
                     string serverMsg = ExtractServerError(parsed, $"请求失败（HTTP {req.responseCode}）");
-                    done?.Invoke(parsed, req.responseCode, serverMsg);
+                    done?.Invoke(parsed, req.responseCode, lounge ? LoungeError(parsed, serverMsg) : serverMsg);
                     yield break;
                 }
 
-                done?.Invoke(parsed ?? new JObject(), req.responseCode, "");
+                done?.Invoke(parsed ?? new JObject(), req.responseCode, lounge && parsed == null ? "媒体源返回内容无效" : "");
                 yield break;
             }
         }
@@ -413,7 +435,8 @@ namespace ABPlayer
                         }
                     }
                     var caps = capsList.ToArray();
-                    if (!ExternalSourceRules.IsVideoMode(group, caps)) continue;
+                    if (lounge ? !ExternalSourceRules.IsLoungeMode(group, caps)
+                               : !ExternalSourceRules.IsVideoMode(group, caps)) continue;
                     list.Add(new ExternalModeInfo
                     {
                         Id = id,
@@ -428,7 +451,7 @@ namespace ABPlayer
                     });
                 }
             }
-            if (list.Count > 0)
+            if (!lounge && list.Count > 0)
             {
                 JObject authJson = null;
                 yield return SendJson(UnityWebRequest.kHttpVerbGET, "/api/v1/auth/status", null, 5, (j, _, _) => authJson = j);
@@ -482,7 +505,7 @@ namespace ABPlayer
                     string title = ((string)row["title"] ?? "").Trim();
                     string kind = ((string)row["kind"] ?? "").Trim().ToLowerInvariant();
                     if (id.Length == 0 && title.Length == 0) continue;
-                    if (kind == "sources" || kind == "disk") continue;
+                    if (!lounge && (kind == "sources" || kind == "disk")) continue;
                     list.Add(new ExternalChannelTab { Id = id, Title = title, Kind = kind });
                 }
             }
@@ -499,7 +522,11 @@ namespace ABPlayer
             JObject json = null;
             string err = "";
             yield return SendJson(UnityWebRequest.kHttpVerbGET, path, null, 14, (j, _, e) => { json = j; err = e; });
-            if (version != store.StateVersion) yield break;
+            if (version != store.StateVersion)
+            {
+                if (lounge) done(new CatalogPage { Message = "媒体源已变更，请重新选择" }, null);
+                yield break;
+            }
             if (!string.IsNullOrEmpty(err))
             {
                 done?.Invoke(new CatalogPage { Message = err }, null);
@@ -531,7 +558,9 @@ namespace ABPlayer
             bool hasMore = (bool?)json?["hasMore"] == true;
             string nextCursor = (string)json?["nextCursor"] ?? "";
             page.Next = hasMore && !string.IsNullOrEmpty(nextCursor) ? nextCursor : "";
-            done?.Invoke(page, string.IsNullOrEmpty(cursor) ? ExternalFilterGroup.Parse(json?["filters"] as JArray) : null);
+            done?.Invoke(page, string.IsNullOrEmpty(cursor) && json?["filters"] is JArray filterRows
+                ? ExternalFilterGroup.Parse(filterRows)
+                : null);
         }
 
         public IEnumerator Search(string modeId, string query, string cursor, Action<CatalogPage> done)
@@ -562,6 +591,7 @@ namespace ABPlayer
                 {
                     if (sections[s] is not JObject sec) continue;
                     string secMode = ((string)sec["source"] ?? modeId ?? "").Trim();
+                    if (lounge && secMode != modeId) continue;
                     string secErr = ((string)sec["error"] ?? "").Trim();
                     if (secErr.Length > 0 && firstSectionErr.Length == 0) firstSectionErr = secErr;
                     if (nextCursor.Length == 0)
@@ -613,11 +643,15 @@ namespace ABPlayer
                 ItemId = ((string)card?["id"] ?? itemId ?? "").Trim(),
                 Title = ((string)card?["title"] ?? "").Trim(),
                 Author = ((string)card?["author"] ?? "").Trim(),
-                Cover = ExternalSourceRules.ResolveUrl(origin, (string)card?["cover"] ?? ""),
+                Cover = ExternalSourceRules.ResolveMediaUrl(origin, lounge ? store.ActiveEndpoint?.MediaOrigin : null, (string)card?["cover"] ?? ""),
                 Description = ((string)json?["description"] ?? "").Trim(),
                 Year = ((string)json?["year"] ?? "").Trim(),
                 Area = ((string)json?["area"] ?? "").Trim(),
                 ResumeRouteId = (string)json?["resumeRouteId"] ?? "",
+                ResumePageIndex = Math.Max(0, (int?)json?["resumePageIndex"] ?? 0),
+                ReadingMode = (string)json?["readingMode"],
+                ReadingDirection = (string)json?["readingDirection"],
+                ExtraJson = (card?["extra"] as JObject)?.ToString(Formatting.None),
                 ResumeEpisodeIndex = Math.Max(0, (int?)json?["resumeEpisodeIndex"] ?? 0),
                 ResumePositionSec = Math.Max(0, (int?)json?["resumePositionSec"] ?? 0)
             };
@@ -917,7 +951,7 @@ namespace ABPlayer
             };
         }
 
-        static CatalogMedia ParseMediaCard(JObject row, string fallbackMode, string origin, out ExternalItemMeta meta)
+        CatalogMedia ParseMediaCard(JObject row, string fallbackMode, string origin, out ExternalItemMeta meta)
         {
             meta = null;
             if (row == null) return null;
@@ -952,7 +986,11 @@ namespace ABPlayer
                 IsLive = isLive,
                 IsVertical = isVertical,
                 Episode = epNum,
-                TotalEpisodes = totalEps
+                TotalEpisodes = totalEps,
+                MediaKind = (string)row["mediaKind"],
+                Artist = author,
+                Album = (string)row["album"],
+                Entitlement = (string)row["entitlement"]
             };
             return new CatalogMedia
             {
@@ -963,7 +1001,7 @@ namespace ABPlayer
                     && id.Substring(5) == (string)row["authorId"] ? "author:" + id.Substring(5) : null,
                 Title = title.Length > 0 ? title : id,
                 Author = displayAuthor,
-                Cover = ExternalSourceRules.ResolveUrl(origin, (string)row["cover"] ?? ""),
+                Cover = ExternalSourceRules.ResolveMediaUrl(origin, lounge ? store.ActiveEndpoint?.MediaOrigin : null, (string)row["cover"] ?? ""),
                 Avatar = ExternalSourceRules.ResolveUrl(origin, (string)row["avatar"] ?? ""),
                 Duration = Math.Max(0, (int?)row["durationSec"] ?? 0),
                 Native = false,

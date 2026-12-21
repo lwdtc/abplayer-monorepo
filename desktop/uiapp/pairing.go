@@ -436,7 +436,7 @@ func (a *App) externalSyncStatusLocked() syncItemStatus {
 
 func (a *App) openSyncPicker() {
 	a.mu.Lock()
-	if a.pushBusy || a.apkBusy || a.extPluginBusy {
+	if a.headsetBusyLocked() {
 		a.mu.Unlock()
 		return
 	}
@@ -625,7 +625,7 @@ func (a *App) beginPairingCore(item string, customSel *syncSelection) {
 		return
 	default:
 	}
-	if a.extPluginBusy {
+	if a.extPluginBusy || a.scenes.busy {
 		a.mu.Unlock()
 		return
 	}

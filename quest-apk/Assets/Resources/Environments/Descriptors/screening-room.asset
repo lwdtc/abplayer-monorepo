@@ -21,7 +21,8 @@ MonoBehaviour:
   accentColor: {r: 0.93, g: 0.83, b: 0.7, a: 1}
   transitionVeilColor: {r: 0.12, g: 0.112, b: 0.105, a: 1}
   thumbnail: {fileID: 21300000, guid: 7b24bb3bae3d4292aa157e5fcd42ec11, type: 3}
-  resourcesPrefabPath: Environments/ScreeningRoom
+  contentSource: 0
+  contentKey: ScreeningRoom
   supportsFilmLink: 1
   requiresFilmMirrorTexture: 0
   filmMirrorSize: {x: 256, y: 144}

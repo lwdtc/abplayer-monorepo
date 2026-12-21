@@ -127,3 +127,4 @@ ABPlayer 通过 `bindService(..., BIND_AUTO_CREATE)` 绑定服务，并在退出
 - 本机插件的 `Bearer` 鉴权头仅发送给精确同源的 `origin` 及已校验为本机回环的 `mediaOrigin`，绝不携带至外域或跨源重定向目标。
 - 封面图片请求会附带 `Accept: image/jpeg, image/png` 以便服务端将 HEIC/WebP 转为 Unity 原生支持的格式。
 - 播放时直接复用 ABPlayer 现有 `PlaybackSourceDescriptor` 与 `Media3` 管线（支持双轨、Headers、选集、画质、外挂字幕、羽化、染光、空间音频与端侧实时 3D；不向 PC 3D 转换服务提交外部源 URL）。
+- **漫听空间（漫画 + 音乐）扩展协议**：面向独立漫画与音乐沉浸场景的 `comic-1` / `music-1` 增量契约（向后完全兼容 `tvcore-1`），见 [comic-music-provider-contract.md](./comic-music-provider-contract.md)。
