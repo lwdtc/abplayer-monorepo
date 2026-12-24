@@ -2,7 +2,7 @@
 
 用 Meta Quest 直接看电脑里的视频和图片。电脑端负责选文件夹、装头显应用和配对；如果你有 NVIDIA 显卡，还能把普通平面电影和照片转成 3D 来看。
 
-[下载 Windows 桌面端](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/ABPlayer-Desktop.exe) · [Quest 安装包](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/ABPlayer-Release.apk) · [PICO Space Pro 安装包](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/ABPlayer-PICO.apk) · [版本说明](https://github.com/qy4747/abplayer-monorepo/releases/latest)
+[下载 Windows 桌面端](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/ABPlayer-Desktop.exe) · [Quest 安装包](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/ABPlayer-Release.apk) · [PICO Space Pro 安装包](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/ABPlayer-PICO.apk) · [场景制作工具包（SceneKit）](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/ABPlayer-SceneKit.zip) · [版本说明](https://github.com/qy4747/abplayer-monorepo/releases/latest)
 
 ## 它现在能做什么
 
@@ -32,6 +32,15 @@
 - 「漫画格世界」保留黑白分镜和中央彩色银幕。开启弹幕后，支持的片源会在两侧各显示至多一条对话，离开场景后恢复原样。关闭「电影氛围联动」可单独关掉拟声字和集中线。响度突增触发「ドン」，持续约两秒的较强低频触发「ゴゴゴゴ」，剧烈切镜触发集中线。低频只能粗略估计紧张感。
 - 删除外置包会释放头显空间，重新导入即可恢复。删除内置场景会隐藏卡片，APK 体积不变，点「恢复」可找回。删除正在使用的场景会回到透视，透视始终保留。
 - 场景目录由 APK 清单定义；只要 Unity 版本和场景协议未变，后续更新单个 `.abscene` 外置包可直接替换导入，无需重打 APK。当前 Quest 包不用于 PICO。
+
+### 制作自定义场景（SceneKit）
+
+想自己制作并打包 `.abscene` 创作者场景（支持 Quest 与 PICO 通用，无需宿主源码或重打 APK），可以直接使用仓库内置的场景制作规范与导出工具：
+
+- **制作与接口规范**：[ABPlayer 外置场景包接口与制作规范](quest-apk/Assets/ABPlayerSceneKit/AGENTS.md)（含空间布局、渲染队列/Alpha 红线、银幕面光源 `ABPScene.cginc`、Animator 联动、环境音/混响与 `tuning.json` 热调优说明）。
+- **Unity 打包工具源码**：[quest-apk/Assets/ABPlayerSceneKit/](quest-apk/Assets/ABPlayerSceneKit/)（内含单文件导出器 [QuestSceneExporter.cs](quest-apk/Assets/ABPlayerSceneKit/Editor/QuestSceneExporter.cs)、示例工程生成器 [StarterGallery.cs](quest-apk/Assets/ABPlayerSceneKit/Editor/StarterGallery.cs) 与着色器接口 [ABPScene.cginc](quest-apk/Assets/ABPlayerSceneKit/ABPScene.cginc)）。
+- **开箱即用工具包**：[ABPlayer-SceneKit.zip](https://github.com/qy4747/abplayer-monorepo/releases/latest/download/ABPlayer-SceneKit.zip)（包含规范文档、完整 `ABPlayerSceneKit`、官方参数参考 `scene-reference.json`、示例 Unity 工程与示例包 `翡翠画廊.abscene`）。
+- **导出与导入流程**：使用 Unity **6000.0.85f2**（Built-In + Linear + Android OpenXR Multi-view），通过菜单 `ABPlayer → Scene Kit → Export Quest scene` 导出单文件 `中文场景名.abscene`，再用桌面端「导入场景包」一键导入头显，后续修改可直接热替换。
 
 ## 目前还不完善的地方
 
